@@ -1,0 +1,1 @@
+This plain-text file is not Markdown and must be ignored by discovery.
