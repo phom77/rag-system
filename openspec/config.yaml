@@ -1,0 +1,17 @@
+schema: spec-driven
+
+context: |
+  Read AGENTS.md at the repository root and open the rules relevant to the task.
+  Record the source, scope, and version of each approved decision.
+  Mark missing facts as TBD and choices awaiting approval as UNDECIDED.
+  Implement within the approved scope and follow the repository workflow.
+
+rules:
+  proposal:
+    - "Describe the problem, evidence, scope, and exclusions. Distinguish documented approvals from assumptions that need verification."
+  design:
+    - "Compare feasible options and describe data boundaries, risks, and rollback where applicable. Reference approved decisions."
+  specs:
+    - "Express approved behavior as observable requirements and scenarios. Keep assumptions and open questions outside requirements."
+  tasks:
+    - "Keep tasks within the approved scope. Define a practical check for each criterion and state when a new decision requires a pause."
