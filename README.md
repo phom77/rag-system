@@ -1,6 +1,43 @@
-# RAG repository foundation
+# RAG repository
 
 This repository supports product discovery and development through approved RAG changes. Read [AGENTS.md](AGENTS.md) for the shared contract and task-specific rules. See [coding agent compatibility](docs/agent-compatibility.md) to check how your client loads the instructions.
+
+## Local Markdown chunking CLI
+
+Requires Python 3.12 or 3.13 (some dependencies lack prebuilt wheels on Python 3.15).
+
+### Setup
+
+```bash
+python3.13 -m venv .venv
+.venv/bin/pip install -e '.[dev]'
+```
+
+### Usage
+
+Ingest all Markdown files (`.md`, `.markdown`) recursively from a directory into SQLite (default `data/rag.sqlite3`):
+
+```bash
+.venv/bin/rag ingest tests/fixtures/sample_corpus --db data/rag.sqlite3
+```
+
+Common options:
+
+- `--chunk-size` (default `1000`): maximum passage length in characters.
+- `--chunk-overlap` (default `150`): overlap between consecutive passages in characters.
+- `--max-bytes` (default `10485760`): maximum file size in bytes (10 MiB).
+
+Inspect the current passages of an ingested file:
+
+```bash
+.venv/bin/rag show huong-dan-van-hanh.md --db data/rag.sqlite3
+```
+
+Run the test suite:
+
+```bash
+.venv/bin/pytest
+```
 
 ## Start discovery
 
