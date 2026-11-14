@@ -2,23 +2,47 @@
 
 This repository supports product discovery and development through approved RAG changes. Read [AGENTS.md](AGENTS.md) for the shared contract and task-specific rules. See [coding agent compatibility](docs/agent-compatibility.md) to check how your client loads the instructions.
 
-## Local Markdown chunking CLI
+## Markdown ingestion with OpenSearch chunks & embeddings
 
-Requires Python 3.12 or 3.13 (some dependencies lack prebuilt wheels on Python 3.15).
+Requires Python 3.12 or 3.13 (some dependencies lack prebuilt wheels on Python 3.15) and Docker with Docker Compose.
 
 ### Setup
+
+1. Create the virtual environment and install dependencies:
 
 ```bash
 python3.13 -m venv .venv
 .venv/bin/pip install -e '.[dev]'
 ```
 
+2. Create `.env` from `.env.example` (never commit `.env`):
+
+```bash
+cp .env.example .env
+```
+
+Set a strong `OPENSEARCH_PASSWORD` (8+ characters with upper, lower, digit, and symbol) and configure `RAG_EMBEDDING_BASE_URL` + `RAG_EMBEDDING_API_KEY` (for example from your Kaggle/ngrok proxy).
+
+3. Start the local Docker OpenSearch node (HTTPS on `127.0.0.1:9200`):
+
+```bash
+docker compose up -d opensearch
+```
+
+Wait until the container reports `healthy` (`docker compose ps`).
+
 ### Usage
 
-Ingest all Markdown files (`.md`, `.markdown`) recursively from a directory into SQLite (default `data/rag.sqlite3`):
+Ingest all Markdown files (`.md`, `.markdown`) recursively from a directory, embed each chunk via `RAG_EMBEDDING_BASE_URL`, store chunks + vectors in OpenSearch (`rag_chunks`), and persist metadata/run history in SQLite (`data/rag.sqlite3`):
 
 ```bash
 .venv/bin/rag ingest tests/fixtures/sample_corpus --db data/rag.sqlite3
+```
+
+To verify chunk storage in OpenSearch without calling the remote embedding endpoint yet, pass `--no-embed`:
+
+```bash
+.venv/bin/rag ingest tests/fixtures/sample_corpus --db data/rag.sqlite3 --no-embed
 ```
 
 Common options:
@@ -26,17 +50,27 @@ Common options:
 - `--chunk-size` (default `1000`): maximum passage length in characters.
 - `--chunk-overlap` (default `150`): overlap between consecutive passages in characters.
 - `--max-bytes` (default `10485760`): maximum file size in bytes (10 MiB).
+- `--opensearch-url` / `--opensearch-index`: override `OPENSEARCH_URL` / `OPENSEARCH_INDEX_NAME`.
+- `--embedding-url` / `--embedding-model` / `--embedding-batch-size`: override embedding endpoint settings.
 
-Inspect the current passages of an ingested file:
+Inspect the current passages of an ingested file (read from OpenSearch):
 
 ```bash
 .venv/bin/rag show huong-dan-van-hanh.md --db data/rag.sqlite3
 ```
 
-Run the test suite:
+### Tests
+
+Run the unit test suite (uses in-memory fakes for OpenSearch and embedding HTTP calls):
 
 ```bash
-.venv/bin/pytest
+.venv/bin/pytest -v
+```
+
+Run the full suite including live Docker OpenSearch integration tests (requires `docker compose up -d opensearch` and `.env`):
+
+```bash
+RAG_RUN_OPENSEARCH_IT=1 .venv/bin/pytest -v
 ```
 
 ## Start discovery

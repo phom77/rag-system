@@ -1,11 +1,138 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 
+from rag import ids
+from rag.chunking import ChunkConfig, Passage
+from rag.embeddings import embedding_field_name
+from rag.opensearch_store import ChunkRecord, OpenSearchStoreError
+
 FIXTURES = Path(__file__).parent / "fixtures"
 SAMPLE_CORPUS = FIXTURES / "sample_corpus"
+
+
+class FakeEmbedder:
+    """Deterministic in-memory embedder for unit tests."""
+
+    def __init__(self, model: str = "fake-embed:v1", dimension: int = 4) -> None:
+        self.model = model
+        self.dimension = dimension
+        self.calls: list[list[str]] = []
+
+    def embed_texts(self, texts: Sequence[str]) -> list[list[float]]:
+        batch = list(texts)
+        self.calls.append(batch)
+        vectors: list[list[float]] = []
+        for text in batch:
+            base = float((sum(ord(c) for c in text) % 97) + 1)
+            vectors.append([base / (i + 1) for i in range(self.dimension)])
+        return vectors
+
+
+class FakeChunkStore:
+    """In-memory ChunkStore double preserving OpenSearch current/history semantics."""
+
+    def __init__(self) -> None:
+        self.index_created = False
+        self.vector_fields: dict[str, int] = {}
+        self.chunks: dict[str, dict[str, object]] = {}
+
+    def ensure_index(
+        self,
+        *,
+        embedding_model: str | None = None,
+        dimension: int | None = None,
+    ) -> None:
+        self.index_created = True
+        if embedding_model is not None and dimension is not None:
+            field = embedding_field_name(embedding_model)
+            if field in self.vector_fields and self.vector_fields[field] != dimension:
+                raise OpenSearchStoreError(
+                    f"vector dimension mismatch for {field!r}: index has {self.vector_fields[field]}, got {dimension}"
+                )
+            self.vector_fields[field] = dimension
+
+    def upsert_revision_chunks(
+        self,
+        *,
+        corpus: str,
+        document: str,
+        source_path: str,
+        revision: str,
+        config: ChunkConfig,
+        passages: Sequence[Passage],
+        embedding_model: str | None = None,
+        embeddings: Sequence[Sequence[float]] | None = None,
+        was_current_revision: bool = False,
+    ) -> None:
+        for idx, passage in enumerate(passages):
+            cid = ids.chunk_id(document, revision, config.config_id, passage.ordinal)
+            record: dict[str, object] = {
+                "chunk_id": cid,
+                "corpus_id": corpus,
+                "doc_id": document,
+                "source_path": source_path,
+                "revision_id": revision,
+                "config_id": config.config_id,
+                "ordinal": passage.ordinal,
+                "text": passage.text,
+                "start_char": passage.start_char,
+                "end_char": passage.end_char,
+                "start_line": passage.start_line,
+                "end_line": passage.end_line,
+                "heading_path": tuple(passage.heading_path),
+                "is_current": True,
+                "embedding_model": embedding_model,
+                "embedding_dim": len(embeddings[idx]) if embeddings is not None else None,
+            }
+            if embeddings is not None and embedding_model is not None:
+                record[embedding_field_name(embedding_model)] = list(embeddings[idx])
+            self.chunks[cid] = record
+
+        for cid, rec in self.chunks.items():
+            if (
+                rec["doc_id"] == document
+                and rec["is_current"]
+                and not (rec["revision_id"] == revision and rec["config_id"] == config.config_id)
+            ):
+                rec["is_current"] = False
+
+    def mark_removed(self, documents: Sequence[str]) -> None:
+        doc_set = set(documents)
+        for rec in self.chunks.values():
+            if rec["doc_id"] in doc_set and rec["is_current"]:
+                rec["is_current"] = False
+
+    def count_current_passages(self, corpus: str) -> int:
+        return sum(1 for rec in self.chunks.values() if rec["corpus_id"] == corpus and rec["is_current"])
+
+    def current_passages(self, document: str) -> list[ChunkRecord]:
+        matched = [rec for rec in self.chunks.values() if rec["doc_id"] == document and rec["is_current"]]
+        matched.sort(key=lambda r: int(r["ordinal"]))  # type: ignore[arg-type]
+        return [
+            ChunkRecord(
+                chunk_id=str(r["chunk_id"]),
+                corpus_id=str(r["corpus_id"]),
+                doc_id=str(r["doc_id"]),
+                source_path=str(r["source_path"]),
+                revision_id=str(r["revision_id"]),
+                config_id=str(r["config_id"]),
+                ordinal=int(r["ordinal"]),  # type: ignore[arg-type]
+                text=str(r["text"]),
+                start_char=int(r["start_char"]),  # type: ignore[arg-type]
+                end_char=int(r["end_char"]),  # type: ignore[arg-type]
+                start_line=int(r["start_line"]),  # type: ignore[arg-type]
+                end_line=int(r["end_line"]),  # type: ignore[arg-type]
+                heading_path=tuple(r["heading_path"]),  # type: ignore[arg-type]
+                is_current=bool(r["is_current"]),
+                embedding_model=r["embedding_model"],  # type: ignore[arg-type]
+                embedding_dim=r["embedding_dim"],  # type: ignore[arg-type]
+            )
+            for r in matched
+        ]
 
 
 @pytest.fixture
@@ -30,3 +157,13 @@ def write(tmp_path: Path):
 @pytest.fixture
 def db_path(tmp_path: Path) -> Path:
     return tmp_path / "db" / "rag.sqlite3"
+
+
+@pytest.fixture
+def fake_store() -> FakeChunkStore:
+    return FakeChunkStore()
+
+
+@pytest.fixture
+def fake_embedder() -> FakeEmbedder:
+    return FakeEmbedder()

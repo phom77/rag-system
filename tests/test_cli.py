@@ -5,7 +5,9 @@ import sqlite3
 import subprocess
 import sys
 
-from conftest import SAMPLE_CORPUS
+from rag import cli
+
+from conftest import SAMPLE_CORPUS, FakeChunkStore, FakeEmbedder
 
 
 def _run_cli(*args: str) -> subprocess.CompletedProcess[str]:
@@ -17,44 +19,57 @@ def _run_cli(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_cli_ingest_and_show_on_sample_corpus(tmp_path, db_path):
+def test_cli_ingest_and_show_on_sample_corpus(tmp_path, db_path, monkeypatch, capsys):
     corpus = tmp_path / "corpus"
     shutil.copytree(SAMPLE_CORPUS, corpus)
 
-    ingest = _run_cli(
-        "ingest",
-        str(corpus),
-        "--db",
-        str(db_path),
-        "--chunk-size",
-        "450",
-        "--chunk-overlap",
-        "50",
+    store = FakeChunkStore()
+    embedder = FakeEmbedder(model="qwen3-embedding:4b-q8_0", dimension=4)
+    monkeypatch.setattr(cli, "_build_chunk_store", lambda _args: store)
+    monkeypatch.setattr(cli.EmbeddingConfig, "from_env", classmethod(lambda cls, **_kw: object()))
+    monkeypatch.setattr(cli, "OpenAICompatibleEmbedder", lambda _cfg: embedder)
+    embedder.close = lambda: None  # type: ignore[method-assign]
+
+    code = cli.main(
+        [
+            "ingest",
+            str(corpus),
+            "--db",
+            str(db_path),
+            "--chunk-size",
+            "450",
+            "--chunk-overlap",
+            "50",
+        ]
     )
-    assert ingest.returncode == 0
-    assert "new: 2" in ingest.stdout
-    assert "current passages:" in ingest.stdout
-    # Summary must not leak document text.
-    assert "Dữ liệu tổng hợp" not in ingest.stdout
-    assert "Hệ thống nhận tài liệu Markdown" not in ingest.stdout
+    ingest_out = capsys.readouterr().out
+    assert code == 0
+    assert "new: 2" in ingest_out
+    assert "current passages:" in ingest_out
+    assert "Dữ liệu tổng hợp" not in ingest_out
+    assert "Hệ thống nhận tài liệu Markdown" not in ingest_out
 
-    show = _run_cli("show", "huong-dan-van-hanh.md", "--db", str(db_path))
-    assert show.returncode == 0
-    assert "huong-dan-van-hanh.md" in show.stdout
-    assert "headings: Hướng dẫn vận hành kho tài liệu" in show.stdout
-    assert "Hệ thống nhận tài liệu Markdown" in show.stdout
+    show_code = cli.main(["show", "huong-dan-van-hanh.md", "--db", str(db_path)])
+    show_out = capsys.readouterr().out
+    assert show_code == 0
+    assert "huong-dan-van-hanh.md" in show_out
+    assert "embedding qwen3-embedding:4b-q8_0" in show_out
+    assert "headings: Hướng dẫn vận hành kho tài liệu" in show_out
+    assert "Hệ thống nhận tài liệu Markdown" in show_out
 
 
-def test_cli_mixed_folder_exits_1_and_reports_reasons(write, db_path):
+def test_cli_no_embed_allows_chunk_indexing_without_embedding_url(write, db_path, monkeypatch, capsys):
     write("valid.md", "# Valid\n\nContent.\n")
     write("bad.md", b"\x80\x81")
+    store = FakeChunkStore()
+    monkeypatch.setattr(cli, "_build_chunk_store", lambda _args: store)
 
-    result = _run_cli("ingest", str(write.root), "--db", str(db_path))
-
-    assert result.returncode == 1
-    assert "new: 1" in result.stdout
-    assert "rejected: 1" in result.stdout
-    assert "bad.md: invalid UTF-8" in result.stdout
+    code = cli.main(["ingest", str(write.root), "--db", str(db_path), "--no-embed"])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "new: 1" in out
+    assert "rejected: 1" in out
+    assert "bad.md: invalid UTF-8" in out
 
 
 def test_cli_missing_directory_exits_2_without_creating_db(tmp_path, db_path):
@@ -66,13 +81,15 @@ def test_cli_missing_directory_exits_2_without_creating_db(tmp_path, db_path):
     assert not db_path.exists()
 
 
-def test_cli_unknown_schema_version_exits_2(write, db_path):
+def test_cli_unknown_schema_version_exits_2(write, db_path, monkeypatch, capsys):
     write("doc.md", "# Doc\n\nBody.\n")
     db_path.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(db_path) as conn:
         conn.execute("PRAGMA user_version = 42")
 
-    result = _run_cli("ingest", str(write.root), "--db", str(db_path))
+    monkeypatch.setattr(cli, "_build_chunk_store", lambda _args: FakeChunkStore())
+    code = cli.main(["ingest", str(write.root), "--db", str(db_path), "--no-embed"])
+    err = capsys.readouterr().err
 
-    assert result.returncode == 2
-    assert "42" in result.stderr
+    assert code == 2
+    assert "42" in err
