@@ -8,33 +8,94 @@ from rag import storage
 from rag.chunking import ChunkConfig
 from rag.ingest import ingest_directory
 
+from conftest import FakeEmbedder
+
 
 def _table_counts(db_path) -> dict[str, int]:
     with sqlite3.connect(db_path) as conn:
-        tables = ("corpora", "documents", "revisions", "chunk_configs", "chunks", "runs", "run_files")
+        tables = ("corpora", "documents", "revisions", "chunk_configs", "runs", "run_files")
         return {t: conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in tables}
 
 
-def test_rerun_adds_no_document_revision_or_chunk_rows(write, db_path):
+def test_sqlite_v2_schema_has_no_chunks_table(db_path):
+    conn = storage.connect(db_path)
+    try:
+        tables = {
+            row[0]
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        }
+        assert "chunks" not in tables
+        assert {"corpora", "documents", "revisions", "chunk_configs", "runs", "run_files"} <= tables
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    finally:
+        conn.close()
+
+
+def test_v1_database_migrates_to_v2_and_drops_chunks(db_path):
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(db_path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE corpora (corpus_id TEXT PRIMARY KEY, root_path TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL);
+            CREATE TABLE documents (
+                doc_id TEXT PRIMARY KEY, corpus_id TEXT NOT NULL, source_path TEXT NOT NULL,
+                status TEXT NOT NULL, current_revision_id TEXT, current_config_id TEXT, updated_at TEXT NOT NULL
+            );
+            CREATE TABLE revisions (
+                doc_id TEXT NOT NULL, revision_id TEXT NOT NULL, content TEXT NOT NULL,
+                byte_size INTEGER NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (doc_id, revision_id)
+            );
+            CREATE TABLE chunk_configs (config_id TEXT PRIMARY KEY, settings_json TEXT NOT NULL);
+            CREATE TABLE chunks (chunk_id TEXT PRIMARY KEY, doc_id TEXT NOT NULL);
+            CREATE TABLE runs (run_id INTEGER PRIMARY KEY AUTOINCREMENT, corpus_id TEXT NOT NULL,
+                config_id TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT NOT NULL, counts_json TEXT NOT NULL);
+            CREATE TABLE run_files (run_id INTEGER NOT NULL, source_path TEXT NOT NULL,
+                outcome TEXT NOT NULL, reason TEXT, PRIMARY KEY (run_id, source_path, outcome));
+            INSERT INTO corpora VALUES ('c1', '/tmp/c1', '2026-01-01');
+            INSERT INTO documents VALUES ('d1', 'c1', 'a.md', 'active', 'r1', 'cfg1', '2026-01-01');
+            PRAGMA user_version = 1;
+            """
+        )
+
+    conn = storage.connect(db_path)
+    try:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        tables = {
+            row[0]
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        }
+        assert "chunks" not in tables
+        doc = storage.get_document(conn, "d1")
+        assert doc is not None
+        assert doc.current_revision_id is None
+        assert doc.current_config_id is None
+        assert doc.current_embedding_model is None
+    finally:
+        conn.close()
+
+
+def test_rerun_adds_no_metadata_or_opensearch_duplicates_and_skips_embedding(write, db_path, fake_store, fake_embedder):
     write("doc.md", "# Title\n\nParagraph one.\n")
 
-    first = ingest_directory(write.root, db_path)
+    first = ingest_directory(write.root, db_path, chunk_store=fake_store, embedder=fake_embedder)
     counts_after_first = _table_counts(db_path)
+    embed_calls_after_first = len(fake_embedder.calls)
 
-    second = ingest_directory(write.root, db_path)
+    second = ingest_directory(write.root, db_path, chunk_store=fake_store, embedder=fake_embedder)
     counts_after_second = _table_counts(db_path)
 
     assert first.counts["new"] == 1
     assert second.counts["unchanged"] == 1
     assert second.total_passages == first.total_passages
-    for table in ("corpora", "documents", "revisions", "chunk_configs", "chunks"):
+    assert len(fake_embedder.calls) == embed_calls_after_first
+    for table in ("corpora", "documents", "revisions", "chunk_configs"):
         assert counts_after_second[table] == counts_after_first[table]
     assert counts_after_second["runs"] == counts_after_first["runs"] + 1
 
 
-def test_changed_file_switches_current_revision_without_duplicates(write, db_path):
+def test_changed_file_switches_current_revision_in_opensearch(write, db_path, fake_store, fake_embedder):
     write("doc.md", "# Title\n\nFirst version.\n")
-    ingest_directory(write.root, db_path)
+    ingest_directory(write.root, db_path, chunk_store=fake_store, embedder=fake_embedder)
 
     conn = storage.connect(db_path)
     doc_row = storage.find_documents(conn, "doc.md")[0]
@@ -42,7 +103,7 @@ def test_changed_file_switches_current_revision_without_duplicates(write, db_pat
     conn.close()
 
     write("doc.md", "# Title\n\nSecond version with different text.\n")
-    report = ingest_directory(write.root, db_path)
+    report = ingest_directory(write.root, db_path, chunk_store=fake_store, embedder=fake_embedder)
 
     assert report.counts["updated"] == 1
     conn = storage.connect(db_path)
@@ -50,18 +111,19 @@ def test_changed_file_switches_current_revision_without_duplicates(write, db_pat
         doc_row = storage.find_documents(conn, "doc.md")[0]
         second_rev = doc_row["current_revision_id"]
         assert second_rev != first_rev
-        passages = storage.current_passages(conn, doc_row["doc_id"])
+        assert doc_row["current_embedding_model"] == fake_embedder.model
+        passages = fake_store.current_passages(doc_row["doc_id"])
         assert len(passages) == 1
-        assert "Second version" in passages[0]["text"]
-        assert passages[0]["revision_id"] == second_rev
+        assert "Second version" in passages[0].text
+        assert passages[0].revision_id == second_rev
         assert report.total_passages == 1
     finally:
         conn.close()
 
 
-def test_fault_during_chunk_insert_rolls_back_and_preserves_previous_state(write, db_path, monkeypatch):
+def test_fault_during_opensearch_upsert_preserves_previous_state(write, db_path, fake_store, fake_embedder, monkeypatch):
     write("doc.md", "# Title\n\nOriginal content.\n")
-    ingest_directory(write.root, db_path)
+    ingest_directory(write.root, db_path, chunk_store=fake_store, embedder=fake_embedder)
 
     conn = storage.connect(db_path)
     before_doc = storage.find_documents(conn, "doc.md")[0]
@@ -69,27 +131,27 @@ def test_fault_during_chunk_insert_rolls_back_and_preserves_previous_state(write
     before_counts = _table_counts(db_path)
     conn.close()
 
-    def broken_insert(*args, **kwargs):
-        raise RuntimeError("injected chunk insert failure")
+    def broken_upsert(*args, **kwargs):
+        raise RuntimeError("injected OpenSearch upsert failure")
 
-    monkeypatch.setattr(storage, "_insert_chunks", broken_insert)
+    monkeypatch.setattr(fake_store, "upsert_revision_chunks", broken_upsert)
 
     write("doc.md", "# Title\n\nUpdated content that fails.\n")
-    report = ingest_directory(write.root, db_path)
+    report = ingest_directory(write.root, db_path, chunk_store=fake_store, embedder=fake_embedder)
 
     assert report.counts["failed"] == 1
     assert report.exit_code == 1
     after_counts = _table_counts(db_path)
-    for table in ("documents", "revisions", "chunks"):
+    for table in ("documents", "revisions"):
         assert after_counts[table] == before_counts[table]
 
     conn = storage.connect(db_path)
     try:
         after_doc = storage.find_documents(conn, "doc.md")[0]
         assert after_doc["current_revision_id"] == before_rev
-        passages = storage.current_passages(conn, after_doc["doc_id"])
+        passages = fake_store.current_passages(after_doc["doc_id"])
         assert len(passages) == 1
-        assert "Original content." in passages[0]["text"]
+        assert "Original content." in passages[0].text
     finally:
         conn.close()
 
@@ -112,11 +174,31 @@ def test_non_empty_unversioned_database_is_refused(db_path):
         storage.connect(db_path)
 
 
-def test_reconfiguring_chunk_size_updates_current_passages(write, db_path):
+def test_reconfiguring_chunk_size_or_embedding_model_updates_passages(write, db_path, fake_store, fake_embedder):
     write("doc.md", "# Title\n\n" + ("word " * 120))
-    first = ingest_directory(write.root, db_path, config=ChunkConfig(chunk_size=1000, chunk_overlap=0))
-    second = ingest_directory(write.root, db_path, config=ChunkConfig(chunk_size=200, chunk_overlap=20))
+    first = ingest_directory(
+        write.root,
+        db_path,
+        chunk_store=fake_store,
+        embedder=None,
+        config=ChunkConfig(chunk_size=1000, chunk_overlap=0),
+    )
+    second = ingest_directory(
+        write.root,
+        db_path,
+        chunk_store=fake_store,
+        embedder=fake_embedder,
+        config=ChunkConfig(chunk_size=1000, chunk_overlap=0),
+    )
+    third = ingest_directory(
+        write.root,
+        db_path,
+        chunk_store=fake_store,
+        embedder=FakeEmbedder(model="other-model:v2", dimension=4),
+        config=ChunkConfig(chunk_size=200, chunk_overlap=20),
+    )
 
     assert first.total_passages == 1
     assert second.counts["updated"] == 1
-    assert second.total_passages > 1
+    assert third.counts["updated"] == 1
+    assert third.total_passages > 1

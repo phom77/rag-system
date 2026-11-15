@@ -7,16 +7,16 @@ from rag import storage
 from rag.ingest import ingest_directory
 
 
-def test_deleted_file_is_marked_removed_with_no_current_passages(write, db_path):
-    p1 = write("keep.md", "# Keep\n\nStay here.\n")
+def test_deleted_file_is_marked_removed_with_no_current_passages(write, db_path, fake_store, fake_embedder):
+    write("keep.md", "# Keep\n\nStay here.\n")
     p2 = write("drop.md", "# Drop\n\nWill be deleted.\n")
 
-    first = ingest_directory(write.root, db_path)
+    first = ingest_directory(write.root, db_path, chunk_store=fake_store, embedder=fake_embedder)
     assert first.counts["new"] == 2
     assert first.total_passages == 2
 
     p2.unlink()
-    second = ingest_directory(write.root, db_path)
+    second = ingest_directory(write.root, db_path, chunk_store=fake_store, embedder=fake_embedder)
 
     assert second.counts["unchanged"] == 1
     assert second.counts["removed"] == 1
@@ -31,13 +31,13 @@ def test_deleted_file_is_marked_removed_with_no_current_passages(write, db_path)
         conn.close()
 
 
-def test_mixed_valid_and_invalid_folder_exits_1_and_stores_valid_files(write, db_path):
+def test_mixed_valid_and_invalid_folder_exits_1_and_stores_valid_files(write, db_path, fake_store, fake_embedder):
     write("good.md", "# Good\n\nValid Vietnamese: xin chào thế giới.\n")
     write("bad-utf8.md", b"\xff\xfe invalid utf8")
     write("empty.md", "   \n\t  ")
     os.symlink(write.root / "good.md", write.root / "link.md")
 
-    report = ingest_directory(write.root, db_path)
+    report = ingest_directory(write.root, db_path, chunk_store=fake_store, embedder=fake_embedder)
 
     assert report.counts["new"] == 1
     assert report.counts["rejected"] == 2

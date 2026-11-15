@@ -1,0 +1,174 @@
+"""Runtime configuration loaded from environment variables and `.env`."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+DEFAULT_OPENSEARCH_URL = "https://localhost:9200"
+DEFAULT_OPENSEARCH_USERNAME = "admin"
+DEFAULT_OPENSEARCH_INDEX = "rag_chunks"
+DEFAULT_EMBEDDING_MODEL = "qwen3-embedding:4b-q8_0"
+DEFAULT_EMBEDDING_DIM = 2560
+DEFAULT_EMBEDDING_BATCH_SIZE = 64
+MAX_EMBEDDING_BATCH_SIZE = 256
+DEFAULT_EMBEDDING_TIMEOUT = 120.0
+
+
+class ConfigError(Exception):
+    """Raised when required configuration or environment values are invalid."""
+
+
+def load_env(dotenv_path: Path | None = None) -> None:
+    """Load variables from `.env` without overriding existing environment variables."""
+    if dotenv_path is not None:
+        load_dotenv(dotenv_path=dotenv_path, override=False)
+    else:
+        load_dotenv(override=False)
+
+
+def _parse_bool(raw: str | None, default: bool, name: str) -> bool:
+    if raw is None or not raw.strip():
+        return default
+    value = raw.strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise ConfigError(f"{name} must be a boolean (true/false), got {raw!r}")
+
+
+def _parse_int(raw: str | None, default: int, name: str, *, minimum: int = 1) -> int:
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError as exc:
+        raise ConfigError(f"{name} must be an integer, got {raw!r}") from exc
+    if value < minimum:
+        raise ConfigError(f"{name} must be >= {minimum}, got {value}")
+    return value
+
+
+def _parse_float(raw: str | None, default: float, name: str, *, minimum: float = 0.1) -> float:
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = float(raw.strip())
+    except ValueError as exc:
+        raise ConfigError(f"{name} must be a number, got {raw!r}") from exc
+    if value < minimum:
+        raise ConfigError(f"{name} must be >= {minimum}, got {value}")
+    return value
+
+
+@dataclass(frozen=True)
+class OpenSearchConfig:
+    """Connection and index settings for OpenSearch."""
+
+    url: str = DEFAULT_OPENSEARCH_URL
+    username: str = DEFAULT_OPENSEARCH_USERNAME
+    password: str = field(default="", repr=False)
+    verify_ssl: bool = False
+    ca_certs: str | None = None
+    index_name: str = DEFAULT_OPENSEARCH_INDEX
+    number_of_shards: int = 1
+    number_of_replicas: int = 0
+    timeout: float = 30.0
+
+    def __post_init__(self) -> None:
+        if not self.url or not self.url.startswith(("http://", "https://")):
+            raise ConfigError("OPENSEARCH_URL must start with http:// or https://")
+        if not self.index_name.strip():
+            raise ConfigError("OPENSEARCH_INDEX_NAME must not be empty")
+        if self.url.startswith("https://") and not self.password:
+            raise ConfigError("OPENSEARCH_PASSWORD is required when connecting to OpenSearch over HTTPS")
+
+    @classmethod
+    def from_env(
+        cls,
+        *,
+        url: str | None = None,
+        index_name: str | None = None,
+    ) -> OpenSearchConfig:
+        resolved_url = (url or os.getenv("OPENSEARCH_URL") or DEFAULT_OPENSEARCH_URL).strip()
+        resolved_user = (os.getenv("OPENSEARCH_USERNAME") or DEFAULT_OPENSEARCH_USERNAME).strip()
+        resolved_password = os.getenv("OPENSEARCH_PASSWORD") or ""
+        verify_ssl = _parse_bool(os.getenv("OPENSEARCH_VERIFY_SSL"), False, "OPENSEARCH_VERIFY_SSL")
+        ca_certs = (os.getenv("OPENSEARCH_CA_CERTS") or "").strip() or None
+        resolved_index = (index_name or os.getenv("OPENSEARCH_INDEX_NAME") or DEFAULT_OPENSEARCH_INDEX).strip()
+        shards = _parse_int(os.getenv("OPENSEARCH_NUMBER_OF_SHARDS"), 1, "OPENSEARCH_NUMBER_OF_SHARDS", minimum=1)
+        replicas = _parse_int(os.getenv("OPENSEARCH_NUMBER_OF_REPLICAS"), 0, "OPENSEARCH_NUMBER_OF_REPLICAS", minimum=0)
+        timeout = _parse_float(os.getenv("OPENSEARCH_TIMEOUT"), 30.0, "OPENSEARCH_TIMEOUT")
+        return cls(
+            url=resolved_url,
+            username=resolved_user,
+            password=resolved_password,
+            verify_ssl=verify_ssl,
+            ca_certs=ca_certs,
+            index_name=resolved_index,
+            number_of_shards=shards,
+            number_of_replicas=replicas,
+            timeout=timeout,
+        )
+
+
+@dataclass(frozen=True)
+class EmbeddingConfig:
+    """Connection and batching settings for an OpenAI-compatible embedding endpoint."""
+
+    base_url: str
+    api_key: str = field(default="", repr=False)
+    model: str = DEFAULT_EMBEDDING_MODEL
+    dimension: int | None = DEFAULT_EMBEDDING_DIM
+    batch_size: int = DEFAULT_EMBEDDING_BATCH_SIZE
+    timeout: float = DEFAULT_EMBEDDING_TIMEOUT
+
+    def __post_init__(self) -> None:
+        if not self.base_url or not self.base_url.startswith(("http://", "https://")):
+            raise ConfigError("RAG_EMBEDDING_BASE_URL must be set and start with http:// or https://")
+        if not self.model.strip():
+            raise ConfigError("RAG_EMBEDDING_MODEL must not be empty")
+        if self.dimension is not None and self.dimension <= 0:
+            raise ConfigError("RAG_EMBEDDING_DIM must be a positive integer")
+        if not 1 <= self.batch_size <= MAX_EMBEDDING_BATCH_SIZE:
+            raise ConfigError(
+                f"RAG_EMBEDDING_BATCH_SIZE must be between 1 and {MAX_EMBEDDING_BATCH_SIZE}, got {self.batch_size}"
+            )
+        if self.timeout <= 0:
+            raise ConfigError("RAG_EMBEDDING_TIMEOUT must be positive")
+
+    @classmethod
+    def from_env(
+        cls,
+        *,
+        base_url: str | None = None,
+        model: str | None = None,
+        batch_size: int | None = None,
+    ) -> EmbeddingConfig:
+        resolved_url = (base_url or os.getenv("RAG_EMBEDDING_BASE_URL") or "").strip()
+        resolved_key = (os.getenv("RAG_EMBEDDING_API_KEY") or "").strip()
+        resolved_model = (model or os.getenv("RAG_EMBEDDING_MODEL") or DEFAULT_EMBEDDING_MODEL).strip()
+        raw_dim = os.getenv("RAG_EMBEDDING_DIM")
+        dimension = (
+            _parse_int(raw_dim, DEFAULT_EMBEDDING_DIM, "RAG_EMBEDDING_DIM", minimum=1)
+            if raw_dim is None or raw_dim.strip() != ""
+            else None
+        )
+        resolved_batch = (
+            batch_size
+            if batch_size is not None
+            else _parse_int(os.getenv("RAG_EMBEDDING_BATCH_SIZE"), DEFAULT_EMBEDDING_BATCH_SIZE, "RAG_EMBEDDING_BATCH_SIZE", minimum=1)
+        )
+        timeout = _parse_float(os.getenv("RAG_EMBEDDING_TIMEOUT"), DEFAULT_EMBEDDING_TIMEOUT, "RAG_EMBEDDING_TIMEOUT")
+        return cls(
+            base_url=resolved_url,
+            api_key=resolved_key,
+            model=resolved_model,
+            dimension=dimension,
+            batch_size=resolved_batch,
+            timeout=timeout,
+        )

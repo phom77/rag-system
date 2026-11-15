@@ -1,0 +1,43 @@
+services:
+  opensearch:
+    image: docker.io/opensearchproject/opensearch:3.8.0
+    container_name: ${COMPOSE_PROJECT_NAME:-rag}-opensearch
+    environment:
+      - discovery.type=single-node
+      - OPENSEARCH_INITIAL_ADMIN_PASSWORD=${OPENSEARCH_PASSWORD:?Set OPENSEARCH_PASSWORD in .env}
+      - OPENSEARCH_JAVA_OPTS=${OPENSEARCH_JAVA_OPTS:--Xms1g -Xmx1g}
+    ports:
+      - "127.0.0.1:${OPENSEARCH_PORT:-9200}:9200"
+      - "127.0.0.1:${OPENSEARCH_PERF_PORT:-9600}:9600"
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+    stop_grace_period: 2m
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -ku admin:$$OPENSEARCH_INITIAL_ADMIN_PASSWORD 'https://localhost:9200/_cluster/health' -s | grep -qE '\"status\":\"(green|yellow)\"'",
+        ]
+      interval: 10s
+      timeout: 10s
+      retries: 24
+      start_period: 30s
+    restart: unless-stopped
+
+  dashboards:
+    image: docker.io/opensearchproject/opensearch-dashboards:3.8.0
+    container_name: ${COMPOSE_PROJECT_NAME:-rag}-dashboards
+    profiles: ["tools"]
+    depends_on:
+      opensearch:
+        condition: service_healthy
+    environment:
+      OPENSEARCH_HOSTS: '["https://opensearch:9200"]'
+      OPENSEARCH_USERNAME: "${OPENSEARCH_USERNAME:-admin}"
+      OPENSEARCH_PASSWORD: "${OPENSEARCH_PASSWORD:?Set OPENSEARCH_PASSWORD in .env}"
+    ports:
+      - "127.0.0.1:${OPENSEARCH_DASHBOARDS_PORT:-5601}:5601"
+    restart: unless-stopped
+
+volumes:
+  opensearch-data:
