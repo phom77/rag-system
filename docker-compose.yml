@@ -16,7 +16,7 @@ services:
       test:
         [
           "CMD-SHELL",
-          "curl -ku $${OPENSEARCH_USERNAME:-admin}:$$OPENSEARCH_PASSWORD 'https://localhost:9200/_cluster/health' -s | grep -qE '\"status\":\"(green|yellow)\"'",
+          "curl -ku admin:$$OPENSEARCH_INITIAL_ADMIN_PASSWORD 'https://localhost:9200/_cluster/health' -s | grep -qE '\"status\":\"(green|yellow)\"'",
         ]
       interval: 10s
       timeout: 10s
