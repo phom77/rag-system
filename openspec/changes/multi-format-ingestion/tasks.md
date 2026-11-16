@@ -9,8 +9,8 @@ Implement against [multi-format-ingestion spec](specs/multi-format-ingestion/spe
 
 ## 2. Multi-format discovery & Docling Serve client
 
-- [ ] 2.1 Update `src/rag/discovery.py` with `PLAIN_TEXT_SUFFIXES` (`.md`, `.markdown`, `.txt`), `DOCLING_SUFFIXES`, and `IMAGE_SUFFIXES`, adding `include_images: bool = False` while keeping hidden-entry and symlink exclusions. Verify with unit tests in `tests/test_discovery.py` covering mixed formats with and without `include_images`.
-- [ ] 2.2 Implement `src/rag/docling_client.py` (`DoclingServeClient`, `DoclingConversionError`, `DoclingServiceUnavailableError`, `is_encrypted_pdf`, `extract_pages_from_docling_json`, `easyocr` language resolution). Verify with unit tests in `tests/test_docling_client.py` using `httpx.MockTransport` covering `POST /v1/convert/file`, structured multi-page JSON (`texts` + `tables` + headings), `md_content` fallback, encrypted PDF detection, textless output, and HTTP/network errors.
+- [x] 2.1 Update `src/rag/discovery.py` with `PLAIN_TEXT_SUFFIXES` (`.md`, `.markdown`, `.txt`), `DOCLING_SUFFIXES`, and `IMAGE_SUFFIXES`, adding `include_images: bool = False` while keeping hidden-entry and symlink exclusions. Verify with unit tests in `tests/test_discovery.py` covering mixed formats with and without `include_images`.
+- [x] 2.2 Implement `src/rag/docling_client.py` (`DoclingServeClient`, `DoclingConversionError`, `DoclingServiceUnavailableError`, `is_encrypted_pdf`, `extract_pages_from_docling_json`, `easyocr` language resolution). Verify with unit tests in `tests/test_docling_client.py` using `httpx.MockTransport` covering `POST /v1/convert/file`, structured multi-page JSON (`texts` + `tables` + headings), `md_content` fallback, encrypted PDF detection, textless output, and HTTP/network errors.
 
 ## 3. Extraction routing, page-aware chunking & OpenSearch lineage
 
