@@ -21,7 +21,7 @@ python3.13 -m venv .venv
 cp .env.example .env
 ```
 
-Set a strong `OPENSEARCH_PASSWORD` (8+ characters with upper, lower, digit, and symbol) and configure `RAG_EMBEDDING_BASE_URL` + `RAG_EMBEDDING_API_KEY` (for example from your Kaggle/ngrok proxy).
+Set a strong `OPENSEARCH_PASSWORD` (8+ characters with upper, lower, digit, and symbol), configure `RAG_EMBEDDING_BASE_URL` + `RAG_EMBEDDING_API_KEY`, and set `RAG_LLM_MODEL` (plus `RAG_LLM_BASE_URL` / `RAG_LLM_API_KEY` if separate from the embedding proxy).
 
 3. Start the local Docker OpenSearch node (HTTPS on `127.0.0.1:9200`):
 
@@ -59,9 +59,28 @@ Inspect the current passages of an ingested file (read from OpenSearch):
 .venv/bin/rag show huong-dan-van-hanh.md --db data/rag.sqlite3
 ```
 
+Search top-k matching passages in OpenSearch (requires `RAG_EMBEDDING_BASE_URL`):
+
+```bash
+.venv/bin/rag search "quy trình vận hành" --db data/rag.sqlite3 --k 5
+```
+
+Ask a grounded question from the terminal (one-shot or interactive loop):
+
+```bash
+# One-shot prompt with verified source citations
+.venv/bin/rag ask "Hệ thống nhận định dạng tài liệu nào?" --db data/rag.sqlite3
+
+# Interactive prompt session (type /exit or Ctrl+D to quit)
+.venv/bin/rag ask --db data/rag.sqlite3
+.venv/bin/rag chat --db data/rag.sqlite3
+```
+
+Each prompt retrieves scoped current passages independently (single-turn), validates citations against the retrieved candidate set, and prints `[No answer]` if evidence is insufficient. Use `--root` to select a corpus when multiple corpora exist in SQLite, and `--llm-url` / `--llm-model` to override `.env` settings.
+
 ### Tests
 
-Run the unit test suite (uses in-memory fakes for OpenSearch and embedding HTTP calls):
+Run the unit test suite (uses in-memory fakes for OpenSearch and mocked HTTP transports for embedding/LLM calls):
 
 ```bash
 .venv/bin/pytest -v

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from rag import ids
 from rag.chunking import ChunkConfig
 
 SCHEMA_VERSION = 2
@@ -67,6 +68,19 @@ CREATE TABLE run_files (
 
 class SchemaError(Exception):
     """Raised when the database was created by an unknown schema version."""
+
+
+class CorpusResolutionError(Exception):
+    """Raised when the requested corpus scope cannot be uniquely established."""
+
+
+@dataclass(frozen=True)
+class CorpusRecord:
+    """Registered corpus metadata."""
+
+    corpus_id: str
+    root_path: str
+    created_at: str
 
 
 @dataclass(frozen=True)
@@ -150,6 +164,53 @@ def ensure_corpus(conn: sqlite3.Connection, corpus: str, root_path: str) -> None
         "INSERT OR IGNORE INTO corpora (corpus_id, root_path, created_at) VALUES (?, ?, ?)",
         (corpus, root_path, utc_now()),
     )
+
+
+def resolve_corpus(conn: sqlite3.Connection, root_path: Path | None = None) -> CorpusRecord:
+    """Resolve the single target corpus from SQLite metadata before retrieval."""
+    if root_path is not None:
+        resolved_root = str(root_path.resolve())
+        corpus_id_val = ids.corpus_id(resolved_root)
+        row = conn.execute(
+            "SELECT corpus_id, root_path, created_at FROM corpora WHERE corpus_id = ?",
+            (corpus_id_val,),
+        ).fetchone()
+        if row is None:
+            raise CorpusResolutionError(f"corpus not registered for root: {resolved_root}")
+        return CorpusRecord(
+            corpus_id=str(row["corpus_id"]),
+            root_path=str(row["root_path"]),
+            created_at=str(row["created_at"]),
+        )
+
+    rows = conn.execute(
+        "SELECT corpus_id, root_path, created_at FROM corpora ORDER BY root_path"
+    ).fetchall()
+    if not rows:
+        raise CorpusResolutionError("no corpora found in database; run 'rag ingest' first")
+    if len(rows) > 1:
+        roots = ", ".join(str(r["root_path"]) for r in rows)
+        raise CorpusResolutionError(f"multiple corpora exist ({roots}); use --root")
+    only = rows[0]
+    return CorpusRecord(
+        corpus_id=str(only["corpus_id"]),
+        root_path=str(only["root_path"]),
+        created_at=str(only["created_at"]),
+    )
+
+
+def corpus_embedding_models(conn: sqlite3.Connection, corpus_id: str) -> list[str | None]:
+    """Return distinct ``current_embedding_model`` values across active docs of ``corpus_id``."""
+    rows = conn.execute(
+        """
+        SELECT DISTINCT current_embedding_model
+        FROM documents
+        WHERE corpus_id = ? AND status = 'active'
+        ORDER BY current_embedding_model
+        """,
+        (corpus_id,),
+    ).fetchall()
+    return [row["current_embedding_model"] for row in rows]
 
 
 def get_document(conn: sqlite3.Connection, document: str) -> DocumentState | None:
