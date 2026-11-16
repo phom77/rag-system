@@ -8,7 +8,7 @@ from pathlib import Path
 
 from rag import storage
 from rag.chunking import DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE, ChunkConfig
-from rag.config import ConfigError, EmbeddingConfig, LLMConfig, OpenSearchConfig, load_env
+from rag.config import ConfigError, DoclingConfig, EmbeddingConfig, LLMConfig, OpenSearchConfig, load_env
 from rag.embeddings import EmbeddingError, OpenAICompatibleEmbedder
 from rag.ingest import ingest_directory
 from rag.llm import LLMError, OpenAICompatibleLLM
@@ -100,10 +100,10 @@ def _add_qa_args(parser: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="rag", description="Markdown ingestion with OpenSearch chunks and embeddings.")
+    parser = argparse.ArgumentParser(prog="rag", description="Multi-format document ingestion, search, and grounded Q&A.")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    ingest = sub.add_parser("ingest", help="read Markdown files, embed passages, and store them in OpenSearch")
+    ingest = sub.add_parser("ingest", help="read supported documents, embed passages, and store them in OpenSearch")
     ingest.add_argument("directory", type=Path, help="directory to scan recursively")
     ingest.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"SQLite metadata database (default: {DEFAULT_DB})")
     ingest.add_argument(
@@ -130,6 +130,28 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-embed",
         action="store_true",
         help="Store chunks in OpenSearch without calling the embedding API",
+    )
+    ingest.add_argument(
+        "--docling-url",
+        default=None,
+        help="Docling Serve base URL for PDF/Office/HTML extraction (defaults to RAG_DOCLING_URL)",
+    )
+    ingest.add_argument(
+        "--docling-ocr",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Enable or disable OCR in Docling Serve (defaults to RAG_DOCLING_OCR)",
+    )
+    ingest.add_argument(
+        "--docling-ocr-lang",
+        default=None,
+        help="Comma-separated OCR languages for Docling Serve (defaults to RAG_DOCLING_OCR_LANGUAGES or vi,en)",
+    )
+    ingest.add_argument(
+        "--include-images",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Include image files (.png, .jpg, .tiff, .bmp, .webp) for Docling OCR ingestion",
     )
 
     show = sub.add_parser("show", help="list the current passages of an ingested file from OpenSearch")
@@ -169,6 +191,14 @@ def _build_chunk_store(args: argparse.Namespace) -> OpenSearchChunkStore:
     return store
 
 
+def _format_page_label(start_page: int | None, end_page: int | None) -> str:
+    if start_page is None:
+        return ""
+    if end_page in (None, start_page):
+        return f"  page {start_page}"
+    return f"  pages {start_page}-{end_page}"
+
+
 def _cmd_ingest(args: argparse.Namespace) -> int:
     if not args.directory.is_dir():
         print(f"error: not a directory: {args.directory}", file=sys.stderr)
@@ -179,6 +209,12 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE
 
+    docling_config = DoclingConfig.from_env(
+        url=args.docling_url,
+        ocr=args.docling_ocr,
+        ocr_languages=args.docling_ocr_lang,
+        include_images=args.include_images,
+    )
     chunk_store = _build_chunk_store(args)
     embedder = None
     if not args.no_embed:
@@ -197,6 +233,8 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
             embedder=embedder,
             config=config,
             max_bytes=args.max_bytes,
+            docling_config=docling_config,
+            include_images=docling_config.include_images,
         )
     finally:
         if embedder is not None:
@@ -247,10 +285,11 @@ def _cmd_show(args: argparse.Namespace) -> int:
         )
         for chunk in passages:
             heading = " > ".join(chunk.heading_path) or "-"
+            page_label = _format_page_label(chunk.start_page, chunk.end_page)
             print()
             print(
                 f"--- #{chunk.ordinal}  chars {chunk.start_char}-{chunk.end_char}"
-                f"  lines {chunk.start_line}-{chunk.end_line}  headings: {heading}"
+                f"{page_label}  lines {chunk.start_line}-{chunk.end_line}  headings: {heading}"
             )
             print(chunk.text)
         return EXIT_OK
@@ -288,9 +327,10 @@ def _cmd_search(args: argparse.Namespace) -> int:
     )
     for idx, hit in enumerate(result.hits, start=1):
         heading = " > ".join(hit.heading_path) or "-"
+        page_label = _format_page_label(hit.start_page, hit.end_page)
         print()
         print(
-            f"#{idx}  score {hit.score:.4f}  {hit.source_path}  "
+            f"#{idx}  score {hit.score:.4f}  {hit.source_path}{page_label}  "
             f"lines {hit.start_line}-{hit.end_line}  rev {hit.revision_id[:12]}  headings: {heading}"
         )
         print(hit.text)
@@ -308,8 +348,9 @@ def _print_qa_result(result: QAResult) -> None:
     print("Citations:")
     for cit in result.citations:
         heading = " > ".join(cit.heading_path) or "-"
+        page_label = _format_page_label(cit.start_page, cit.end_page)
         print(
-            f"  [{cit.label}] {cit.source_path}  lines {cit.start_line}-{cit.end_line}"
+            f"  [{cit.label}] {cit.source_path}{page_label}  lines {cit.start_line}-{cit.end_line}"
             f"  rev {cit.revision_id[:12]}  headings: {heading}"
         )
 

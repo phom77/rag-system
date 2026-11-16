@@ -19,8 +19,17 @@ Implement against [multi-format-ingestion spec](specs/multi-format-ingestion/spe
 
 ## 4. CLI, documentation & end-to-end verification
 
-- [ ] 4.1 Wire `--docling-url`, `--docling-ocr` / `--no-docling-ocr`, `--docling-ocr-lang`, and `--include-images` on `rag ingest` in `src/rag/cli.py`, and format page numbers (`page X` / `pages X-Y`) when present in `rag show`, `rag search`, and `rag ask` / `rag chat`. Verify with CLI tests in `tests/test_cli.py` covering mixed `.md` + `.txt` + `.pdf` ingestion, unchanged PDF re-runs without calling Docling, and page-numbered citations.
-- [ ] 4.2 Update `README.md` with multi-format support and `docker compose up -d docling-serve` instructions, then run `.venv/bin/pytest -v`, `RAG_RUN_OPENSEARCH_IT=1 .venv/bin/pytest -v`, and `openspec validate multi-format-ingestion --strict`.
+- [x] 4.1 Wire `--docling-url`, `--docling-ocr` / `--no-docling-ocr`, `--docling-ocr-lang`, and `--include-images` on `rag ingest` in `src/rag/cli.py`, and format page numbers (`page X` / `pages X-Y`) when present in `rag show`, `rag search`, and `rag ask` / `rag chat`. Verify with CLI tests in `tests/test_cli.py` covering mixed `.md` + `.txt` + `.pdf` ingestion, unchanged PDF re-runs without calling Docling, and page-numbered citations.
+- [x] 4.2 Update `README.md` with multi-format support and `docker compose up -d docling-serve` instructions, then run `.venv/bin/pytest -v`, `RAG_RUN_OPENSEARCH_IT=1 .venv/bin/pytest -v`, and `openspec validate multi-format-ingestion --strict`.
+
+### Verification results (2026-11-16)
+
+- `.venv/bin/pytest -v`: `83 passed, 1 skipped in 0.54s` (`PASS`).
+- `RAG_RUN_OPENSEARCH_IT=1 .venv/bin/pytest -v`: `84 passed in 4.81s` (`PASS`, live Docker OpenSearch HTTPS integration test).
+- `docker compose config --quiet`: `PASS` (verified `docling-serve` Compose service definition).
+- `.venv/bin/rag ingest --help`: prints `--docling-url`, `--docling-ocr`, `--docling-ocr-lang`, `--include-images` (`PASS`).
+- `openspec validate multi-format-ingestion --strict`: `Change 'multi-format-ingestion' is valid` (`PASS`).
+- **Not yet run:** Live `docling-serve` container smoke test on real `.pdf`/`.docx` files (container not pulled/started in this session; covered via `httpx.MockTransport` unit/CLI tests).
 
 ## Workflow follow-up
 
