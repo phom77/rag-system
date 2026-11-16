@@ -14,8 +14,8 @@ Implement against [vector-retrieval spec](specs/vector-retrieval/spec.md), [grou
 
 ## 3. OpenAI-compatible LLM client & grounded Q&A
 
-- [ ] 3.1 Implement `OpenAICompatibleLLM` (`POST /chat/completions`) in `src/rag/llm.py` with bounded timeouts, `ngrok-skip-browser-warning` header, response validation, and credential-redacted `LLMError` handling. Verify with unit tests in `tests/test_llm.py` using `httpx.MockTransport` covering valid completions, HTTP 4xx/5xx, timeout, and malformed JSON.
-- [ ] 3.2 Implement `src/rag/qa.py` (`answer_question`, `QAResult`, `VerifiedCitation`) with untrusted `<evidence>` prompt framing, structured JSON response parsing, strict citation verification against the retrieved candidate set, and `no_answer` fallback for empty evidence, LLM abstention, or fabricated citations. Verify with unit tests in `tests/test_qa.py` covering supported answers, missing evidence, partial/invalid citations, and prompt-injection fixtures inside retrieved chunks.
+- [x] 3.1 Implement `OpenAICompatibleLLM` (`POST /chat/completions`) in `src/rag/llm.py` with bounded timeouts, `ngrok-skip-browser-warning` header, response validation, and credential-redacted `LLMError` handling. Verify with unit tests in `tests/test_llm.py` using `httpx.MockTransport` covering valid completions, HTTP 4xx/5xx, timeout, and malformed JSON.
+- [x] 3.2 Implement `src/rag/qa.py` (`answer_question`, `QAResult`, `VerifiedCitation`) with untrusted `<evidence>` prompt framing, structured JSON response parsing, strict citation verification against the retrieved candidate set, and `no_answer` fallback for empty evidence, LLM abstention, or fabricated citations. Verify with unit tests in `tests/test_qa.py` covering supported answers, missing evidence, partial/invalid citations, and prompt-injection fixtures inside retrieved chunks.
 
 ## 4. Terminal Q&A entry points (`rag ask` & `rag chat`)
 
