@@ -9,8 +9,8 @@ Implement against [vector-retrieval spec](specs/vector-retrieval/spec.md), [grou
 
 ## 2. Scoped vector retrieval (`rag search`)
 
-- [ ] 2.1 Implement `src/rag/retrieval.py` (`RetrievalHit`, `RetrievalResult`, `retrieve_chunks`) to resolve corpus scope, validate non-empty queries and `k >= 1`, verify embedding model/OpenSearch vector field compatibility, execute `OpenSearchChunkStore.knn_search`, and preserve chunk lineage (`source_path`, `revision_id`, line/char ranges, `heading_path`, `score`). Verify with unit tests in `tests/test_retrieval.py` using fake OpenSearch + `httpx.MockTransport` embedder covering ranked hits, corpus isolation, model mismatch, empty results, and embedder failures.
-- [ ] 2.2 Wire `rag search "<query>"` in `src/rag/cli.py` and document usage in `README.md`. Verify with CLI tests in `tests/test_cli.py` covering ranked hit output with lineage, ambiguous/missing corpus errors, and `rag search` against live Docker OpenSearch when `RAG_RUN_OPENSEARCH_IT=1`.
+- [x] 2.1 Implement `src/rag/retrieval.py` (`RetrievalHit`, `RetrievalResult`, `retrieve_chunks`) to resolve corpus scope, validate non-empty queries and `k >= 1`, verify embedding model/OpenSearch vector field compatibility, execute `OpenSearchChunkStore.knn_search`, and preserve chunk lineage (`source_path`, `revision_id`, line/char ranges, `heading_path`, `score`). Verify with unit tests in `tests/test_retrieval.py` using fake OpenSearch + `httpx.MockTransport` embedder covering ranked hits, corpus isolation, model mismatch, empty results, and embedder failures.
+- [x] 2.2 Wire `rag search "<query>"` in `src/rag/cli.py` and document usage in `README.md`. Verify with CLI tests in `tests/test_cli.py` covering ranked hit output with lineage, ambiguous/missing corpus errors, and `rag search` against live Docker OpenSearch when `RAG_RUN_OPENSEARCH_IT=1`.
 
 ## 3. OpenAI-compatible LLM client & grounded Q&A
 

@@ -75,6 +75,17 @@ class ChunkStore(Protocol):
 
     def current_passages(self, document: str) -> list[ChunkRecord]: ...
 
+    def validate_vector_field(self, embedding_model: str, dimension: int) -> None: ...
+
+    def knn_search(
+        self,
+        query_vector: Sequence[float],
+        *,
+        embedding_model: str,
+        corpus: str | None = None,
+        k: int = 5,
+    ) -> list[dict[str, Any]]: ...
+
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -492,6 +503,22 @@ class OpenSearchChunkStore:
             )
         return records
 
+    def validate_vector_field(self, embedding_model: str, dimension: int) -> None:
+        """Read-only validation that ``embedding_model``'s vector field exists with ``dimension``."""
+        field_name = embedding_field_name(embedding_model)
+        try:
+            exists = bool(self._client.indices.exists(index=self.index_name))
+        except Exception as exc:
+            raise OpenSearchStoreError(f"failed to check OpenSearch index {self.index_name!r}: {exc}") from exc
+        if not exists:
+            raise OpenSearchStoreError(f"OpenSearch index {self.index_name!r} does not exist; run 'rag ingest' first")
+        props = self._get_index_properties()
+        if field_name not in props:
+            raise OpenSearchStoreError(
+                f"vector field {field_name!r} is not mapped in {self.index_name!r}; run 'rag ingest' with model {embedding_model!r}"
+            )
+        self._validate_vector_field(field_name, props[field_name], dimension)
+
     def knn_search(
         self,
         query_vector: Sequence[float],
@@ -507,22 +534,25 @@ class OpenSearchChunkStore:
         filters: list[dict[str, Any]] = [{"term": {"is_current": True}}]
         if corpus is not None:
             filters.append({"term": {"corpus_id": corpus}})
-        resp = self._client.search(
-            index=self.index_name,
-            body={
-                "size": k,
-                "_source": {"excludes": ["chunk_embedding*"]},
-                "query": {
-                    "knn": {
-                        vector_field: {
-                            "vector": [float(v) for v in query_vector],
-                            "k": k,
-                            "filter": {"bool": {"filter": filters}},
+        try:
+            resp = self._client.search(
+                index=self.index_name,
+                body={
+                    "size": k,
+                    "_source": {"excludes": ["chunk_embedding*"]},
+                    "query": {
+                        "knn": {
+                            vector_field: {
+                                "vector": [float(v) for v in query_vector],
+                                "k": k,
+                                "filter": {"bool": {"filter": filters}},
+                            }
                         }
-                    }
+                    },
                 },
-            },
-        )
+            )
+        except Exception as exc:
+            raise OpenSearchStoreError(f"OpenSearch kNN search failed: {exc}") from exc
         return [
             {"score": hit.get("_score"), **hit["_source"]}
             for hit in resp.get("hits", {}).get("hits", [])

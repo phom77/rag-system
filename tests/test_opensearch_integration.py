@@ -13,6 +13,7 @@ from rag.config import OpenSearchConfig, load_env
 from rag.embeddings import embedding_field_name
 from rag.ingest import ingest_directory
 from rag.opensearch_store import OpenSearchChunkStore, OpenSearchStoreError, create_client
+from rag.retrieval import retrieve_chunks
 
 from conftest import SAMPLE_CORPUS, FakeEmbedder
 
@@ -88,6 +89,12 @@ def test_live_opensearch_https_2560_dim_lifecycle_and_knn_search(tmp_path, db_pa
         hits = store.knn_search(query_vec, embedding_model="qwen3-embedding:4b-q8_0", k=3)
         assert len(hits) == 1
         assert "Nội dung mới hoàn toàn." in hits[0]["text"]
+
+        # Verify scoped retrieve_chunks pipeline against live OpenSearch + SQLite.
+        retrieved = retrieve_chunks("Nội dung mới", db_path, chunk_store=store, embedder=embedder, k=3)
+        assert len(retrieved.hits) == 1
+        assert retrieved.hits[0].source_path == "huong-dan-van-hanh.md"
+        assert retrieved.hits[0].start_line == 1
     finally:
         if client.indices.exists(index=os_config.index_name):
             client.indices.delete(index=os_config.index_name)

@@ -59,6 +59,12 @@ Inspect the current passages of an ingested file (read from OpenSearch):
 .venv/bin/rag show huong-dan-van-hanh.md --db data/rag.sqlite3
 ```
 
+Search top-k matching passages in OpenSearch (requires `RAG_EMBEDDING_BASE_URL`):
+
+```bash
+.venv/bin/rag search "quy trình vận hành" --db data/rag.sqlite3 --k 5
+```
+
 ### Tests
 
 Run the unit test suite (uses in-memory fakes for OpenSearch and embedding HTTP calls):

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -133,6 +134,51 @@ class FakeChunkStore:
             )
             for r in matched
         ]
+
+    def validate_vector_field(self, embedding_model: str, dimension: int) -> None:
+        if not self.index_created:
+            raise OpenSearchStoreError("OpenSearch index 'rag_chunks' does not exist")
+        field = embedding_field_name(embedding_model)
+        if field not in self.vector_fields:
+            raise OpenSearchStoreError(f"vector field {field!r} is not mapped")
+        if self.vector_fields[field] != dimension:
+            raise OpenSearchStoreError(
+                f"vector dimension mismatch for {field!r}: index has {self.vector_fields[field]}, got {dimension}"
+            )
+
+    def knn_search(
+        self,
+        query_vector: Sequence[float],
+        *,
+        embedding_model: str,
+        corpus: str | None = None,
+        k: int = 5,
+    ) -> list[dict[str, object]]:
+        if not self.index_created:
+            return []
+        field = embedding_field_name(embedding_model)
+        q_vec = [float(v) for v in query_vector]
+        q_norm = math.sqrt(sum(v * v for v in q_vec))
+        scored: list[tuple[float, dict[str, object]]] = []
+        for rec in self.chunks.values():
+            if not rec.get("is_current"):
+                continue
+            if corpus is not None and rec.get("corpus_id") != corpus:
+                continue
+            doc_vec = rec.get(field)
+            if not isinstance(doc_vec, list):
+                continue
+            d_norm = math.sqrt(sum(float(v) * float(v) for v in doc_vec))
+            if q_norm == 0 or d_norm == 0:
+                cos_sim = 0.0
+            else:
+                cos_sim = sum(a * float(b) for a, b in zip(q_vec, doc_vec)) / (q_norm * d_norm)
+            score = (1.0 + cos_sim) / 2.0
+            payload = {key: val for key, val in rec.items() if not str(key).startswith("chunk_embedding")}
+            payload["score"] = score
+            scored.append((score, payload))
+        scored.sort(key=lambda item: (-item[0], str(item[1].get("chunk_id", ""))))
+        return [item[1] for item in scored[:k]]
 
 
 @pytest.fixture
