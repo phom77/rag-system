@@ -20,7 +20,15 @@ Implement against [vector-retrieval spec](specs/vector-retrieval/spec.md), [grou
 ## 4. Terminal Q&A entry points (`rag ask` & `rag chat`)
 
 - [x] 4.1 Wire one-shot `rag ask "<prompt>"` and interactive prompt loop (`rag ask` without prompt and `rag chat` alias) in `src/rag/cli.py`, formatting grounded answers with verified citations, explicit `[No answer]` messages, distinct dependency exit codes, and clean `/exit` / EOF termination. Verify with CLI unit/subprocess tests in `tests/test_cli.py` covering one-shot answer, `no-answer`, dependency error exit status, interactive multi-prompt session recovery after an error, and blank prompt handling.
-- [ ] 4.2 Update `README.md` with `rag search`, `rag ask`, and `rag chat` examples and `.env` LLM configuration notes, then run `.venv/bin/pytest -v`, `RAG_RUN_OPENSEARCH_IT=1 .venv/bin/pytest -v` (with Docker OpenSearch running), and `openspec validate terminal-grounded-qa --strict`.
+- [x] 4.2 Update `README.md` with `rag search`, `rag ask`, and `rag chat` examples and `.env` LLM configuration notes, then run `.venv/bin/pytest -v`, `RAG_RUN_OPENSEARCH_IT=1 .venv/bin/pytest -v` (with Docker OpenSearch running), and `openspec validate terminal-grounded-qa --strict`.
+
+### Verification results (2026-11-16)
+
+- `.venv/bin/pytest -v`: `67 passed, 1 skipped in 0.47s` (`PASS`, OpenSearch IT skipped unless `RAG_RUN_OPENSEARCH_IT=1`).
+- `RAG_RUN_OPENSEARCH_IT=1 .venv/bin/pytest -v`: `68 passed in 3.75s` (`PASS`, including live Docker OpenSearch `knn_search` + scoped `retrieve_chunks` against `opensearchproject/opensearch:3.8.0`).
+- `.venv/bin/rag --help`: prints `ingest`, `show`, `search`, `ask`, `chat` (`PASS`).
+- `openspec validate terminal-grounded-qa --strict`: `Change 'terminal-grounded-qa' is valid` (`PASS`).
+- **Not yet run:** Live end-to-end `rag search` / `rag ask` against Kaggle/ngrok (Kaggle notebook is currently turned off by the operator).
 
 ## Workflow follow-up
 
