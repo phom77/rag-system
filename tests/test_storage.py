@@ -202,3 +202,48 @@ def test_reconfiguring_chunk_size_or_embedding_model_updates_passages(write, db_
     assert second.counts["updated"] == 1
     assert third.counts["updated"] == 1
     assert third.total_passages > 1
+
+
+def test_resolve_corpus_auto_single_disambiguates_multiple_and_rejects_unknown(
+    tmp_path, db_path, fake_store, fake_embedder
+):
+    corpus_a = tmp_path / "corpus_a"
+    corpus_b = tmp_path / "corpus_b"
+    corpus_a.mkdir()
+    corpus_b.mkdir()
+    (corpus_a / "a.md").write_text("# A\n\nHello A.\n", encoding="utf-8")
+    (corpus_b / "b.md").write_text("# B\n\nHello B.\n", encoding="utf-8")
+
+    # Empty DB rejects auto-resolution.
+    conn = storage.connect(db_path)
+    try:
+        with pytest.raises(storage.CorpusResolutionError, match="no corpora found"):
+            storage.resolve_corpus(conn)
+    finally:
+        conn.close()
+
+    # Single corpus auto-resolves.
+    ingest_directory(corpus_a, db_path, chunk_store=fake_store, embedder=fake_embedder)
+    conn = storage.connect(db_path)
+    try:
+        resolved = storage.resolve_corpus(conn)
+        assert resolved.root_path == str(corpus_a.resolve())
+        assert storage.corpus_embedding_models(conn, resolved.corpus_id) == [fake_embedder.model]
+    finally:
+        conn.close()
+
+    # Multiple corpora require --root.
+    ingest_directory(corpus_b, db_path, chunk_store=fake_store, embedder=None)
+    conn = storage.connect(db_path)
+    try:
+        with pytest.raises(storage.CorpusResolutionError, match="multiple corpora exist"):
+            storage.resolve_corpus(conn)
+
+        resolved_b = storage.resolve_corpus(conn, corpus_b)
+        assert resolved_b.root_path == str(corpus_b.resolve())
+        assert storage.corpus_embedding_models(conn, resolved_b.corpus_id) == [None]
+
+        with pytest.raises(storage.CorpusResolutionError, match="corpus not registered"):
+            storage.resolve_corpus(conn, tmp_path / "unknown")
+    finally:
+        conn.close()

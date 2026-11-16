@@ -16,6 +16,9 @@ DEFAULT_EMBEDDING_DIM = 2560
 DEFAULT_EMBEDDING_BATCH_SIZE = 64
 MAX_EMBEDDING_BATCH_SIZE = 256
 DEFAULT_EMBEDDING_TIMEOUT = 120.0
+DEFAULT_LLM_TIMEOUT = 120.0
+DEFAULT_LLM_TEMPERATURE = 0.0
+DEFAULT_LLM_MAX_TOKENS = 1024
 
 
 class ConfigError(Exception):
@@ -171,4 +174,78 @@ class EmbeddingConfig:
             dimension=dimension,
             batch_size=resolved_batch,
             timeout=timeout,
+        )
+
+
+@dataclass(frozen=True)
+class LLMConfig:
+    """Connection and generation settings for an OpenAI-compatible chat endpoint."""
+
+    base_url: str
+    api_key: str = field(default="", repr=False)
+    model: str = ""
+    timeout: float = DEFAULT_LLM_TIMEOUT
+    temperature: float = DEFAULT_LLM_TEMPERATURE
+    max_tokens: int = DEFAULT_LLM_MAX_TOKENS
+
+    def __post_init__(self) -> None:
+        if not self.base_url or not self.base_url.startswith(("http://", "https://")):
+            raise ConfigError(
+                "RAG_LLM_BASE_URL (or RAG_EMBEDDING_BASE_URL) must be set and start with http:// or https://"
+            )
+        if not self.model.strip():
+            raise ConfigError("RAG_LLM_MODEL must be set and non-empty")
+        if self.timeout <= 0:
+            raise ConfigError("RAG_LLM_TIMEOUT must be positive")
+        if not 0.0 <= self.temperature <= 2.0:
+            raise ConfigError(f"RAG_LLM_TEMPERATURE must be between 0.0 and 2.0, got {self.temperature}")
+        if self.max_tokens < 1:
+            raise ConfigError(f"RAG_LLM_MAX_TOKENS must be >= 1, got {self.max_tokens}")
+
+    @classmethod
+    def from_env(
+        cls,
+        *,
+        base_url: str | None = None,
+        model: str | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+    ) -> LLMConfig:
+        explicit_llm_url = (base_url or os.getenv("RAG_LLM_BASE_URL") or "").strip()
+        fallback_emb_url = (os.getenv("RAG_EMBEDDING_BASE_URL") or "").strip()
+        resolved_url = explicit_llm_url or fallback_emb_url
+
+        explicit_llm_key = (os.getenv("RAG_LLM_API_KEY") or "").strip()
+        # Only fall back to RAG_EMBEDDING_API_KEY when reusing the embedding proxy URL.
+        if explicit_llm_key:
+            resolved_key = explicit_llm_key
+        elif not explicit_llm_url and fallback_emb_url:
+            resolved_key = (os.getenv("RAG_EMBEDDING_API_KEY") or "").strip()
+        else:
+            resolved_key = ""
+
+        resolved_model = (model or os.getenv("RAG_LLM_MODEL") or "").strip()
+        timeout = _parse_float(os.getenv("RAG_LLM_TIMEOUT"), DEFAULT_LLM_TIMEOUT, "RAG_LLM_TIMEOUT")
+        resolved_temp = (
+            temperature
+            if temperature is not None
+            else _parse_float(
+                os.getenv("RAG_LLM_TEMPERATURE"),
+                DEFAULT_LLM_TEMPERATURE,
+                "RAG_LLM_TEMPERATURE",
+                minimum=0.0,
+            )
+        )
+        resolved_max_tokens = (
+            max_tokens
+            if max_tokens is not None
+            else _parse_int(os.getenv("RAG_LLM_MAX_TOKENS"), DEFAULT_LLM_MAX_TOKENS, "RAG_LLM_MAX_TOKENS", minimum=1)
+        )
+        return cls(
+            base_url=resolved_url,
+            api_key=resolved_key,
+            model=resolved_model,
+            timeout=timeout,
+            temperature=resolved_temp,
+            max_tokens=resolved_max_tokens,
         )

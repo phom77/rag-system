@@ -4,8 +4,8 @@ Implement against [vector-retrieval spec](specs/vector-retrieval/spec.md), [grou
 
 ## 1. Configuration & corpus scope resolution
 
-- [ ] 1.1 Add `LLMConfig` (`RAG_LLM_BASE_URL` with fallback to `RAG_EMBEDDING_BASE_URL`, `RAG_LLM_API_KEY`, `RAG_LLM_MODEL`, `RAG_LLM_TIMEOUT`, `RAG_LLM_TEMPERATURE`, `RAG_LLM_MAX_TOKENS`) in `src/rag/config.py` and document the variables in `.env.example`. Verify with unit tests in `tests/test_config.py` (or `tests/test_llm.py`) covering explicit LLM settings, fallback to embedding URL/key, missing URL/model rejection, and secret redaction in `repr`/errors.
-- [ ] 1.2 Add corpus scope resolution and active embedding model lookup in `src/rag/storage.py` (`resolve_corpus`, `corpus_embedding_models`). Verify with unit tests in `tests/test_storage.py` covering single-corpus auto-selection, multi-corpus disambiguation failure, unknown `--root`, and removed/unembedded corpora.
+- [x] 1.1 Add `LLMConfig` (`RAG_LLM_BASE_URL` with fallback to `RAG_EMBEDDING_BASE_URL`, `RAG_LLM_API_KEY`, `RAG_LLM_MODEL`, `RAG_LLM_TIMEOUT`, `RAG_LLM_TEMPERATURE`, `RAG_LLM_MAX_TOKENS`) in `src/rag/config.py` and document the variables in `.env.example`. Verify with unit tests in `tests/test_config.py` (or `tests/test_llm.py`) covering explicit LLM settings, fallback to embedding URL/key, missing URL/model rejection, and secret redaction in `repr`/errors.
+- [x] 1.2 Add corpus scope resolution and active embedding model lookup in `src/rag/storage.py` (`resolve_corpus`, `corpus_embedding_models`). Verify with unit tests in `tests/test_storage.py` covering single-corpus auto-selection, multi-corpus disambiguation failure, unknown `--root`, and removed/unembedded corpora.
 
 ## 2. Scoped vector retrieval (`rag search`)
 
