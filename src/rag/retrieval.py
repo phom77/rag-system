@@ -39,6 +39,9 @@ class RetrievalHit:
     end_line: int
     heading_path: tuple[str, ...]
     score: float
+    start_page: int | None = None
+    end_page: int | None = None
+    parser: str | None = None
 
 
 @dataclass(frozen=True)
@@ -143,6 +146,9 @@ def retrieve_chunks(
                 end_line=int(item["end_line"]),
                 heading_path=tuple(item.get("heading_path") or ()),
                 score=score,
+                start_page=item.get("start_page"),
+                end_page=item.get("end_page"),
+                parser=item.get("parser"),
             )
         )
 

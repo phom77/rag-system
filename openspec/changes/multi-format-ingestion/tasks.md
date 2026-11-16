@@ -14,8 +14,8 @@ Implement against [multi-format-ingestion spec](specs/multi-format-ingestion/spe
 
 ## 3. Extraction routing, page-aware chunking & OpenSearch lineage
 
-- [ ] 3.1 Extend `Passage` in `src/rag/chunking.py` with optional `start_page`, `end_page`, and `parser`, add `split_extracted_document(...)` to map chunk character spans onto page spans, and implement `src/rag/extractors.py` routing `.md`/`.markdown`/`.txt` locally and rich formats lazily through `DoclingServeClient`. Verify with unit tests in `tests/test_chunking.py` and `tests/test_extractors.py`.
-- [ ] 3.2 Update `src/rag/ingest.py`, `src/rag/opensearch_store.py`, `src/rag/retrieval.py`, and `src/rag/qa.py` to persist and return `start_page`, `end_page`, and `parser`, skip unchanged Docling files via `source_sha256` + `parser_key`, and isolate per-file Docling failures. Verify with unit tests in `tests/test_ingest.py`, `tests/test_opensearch_store.py`, `tests/test_retrieval.py`, and `tests/test_qa.py`.
+- [x] 3.1 Extend `Passage` in `src/rag/chunking.py` with optional `start_page`, `end_page`, and `parser`, add `split_extracted_document(...)` to map chunk character spans onto page spans, and implement `src/rag/extractors.py` routing `.md`/`.markdown`/`.txt` locally and rich formats lazily through `DoclingServeClient`. Verify with unit tests in `tests/test_chunking.py` and `tests/test_extractors.py`.
+- [x] 3.2 Update `src/rag/ingest.py`, `src/rag/opensearch_store.py`, `src/rag/retrieval.py`, and `src/rag/qa.py` to persist and return `start_page`, `end_page`, and `parser`, skip unchanged Docling files via `source_sha256` + `parser_key`, and isolate per-file Docling failures. Verify with unit tests in `tests/test_ingest.py`, `tests/test_opensearch_store.py`, `tests/test_retrieval.py`, and `tests/test_qa.py`.
 
 ## 4. CLI, documentation & end-to-end verification
 

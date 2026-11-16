@@ -40,6 +40,9 @@ class VerifiedCitation:
     end_line: int
     heading_path: tuple[str, ...]
     score: float
+    start_page: int | None = None
+    end_page: int | None = None
+    parser: str | None = None
 
 
 @dataclass(frozen=True)
@@ -67,9 +70,17 @@ def build_qa_messages(question: str, hits: tuple[RetrievalHit, ...]) -> list[Cha
     for idx, hit in enumerate(hits, start=1):
         label = f"C{idx}"
         heading = " > ".join(hit.heading_path) or "-"
+        page_attr = ""
+        if hit.start_page is not None:
+            page_str = (
+                str(hit.start_page)
+                if hit.end_page in (None, hit.start_page)
+                else f"{hit.start_page}-{hit.end_page}"
+            )
+            page_attr = f' pages="{page_str}"'
         evidence_blocks.append(
-            f'<evidence id="{label}" source="{hit.source_path}" revision="{hit.revision_id[:12]}" '
-            f'lines="{hit.start_line}-{hit.end_line}" headings="{heading}">\n'
+            f'<evidence id="{label}" source="{hit.source_path}" revision="{hit.revision_id[:12]}"'
+            f'{page_attr} lines="{hit.start_line}-{hit.end_line}" headings="{heading}">\n'
             f"{_escape_evidence_text(hit.text)}\n"
             f"</evidence>"
         )
@@ -197,6 +208,9 @@ def answer_question(
                 end_line=hit.end_line,
                 heading_path=hit.heading_path,
                 score=hit.score,
+                start_page=hit.start_page,
+                end_page=hit.end_page,
+                parser=hit.parser,
             )
         )
 

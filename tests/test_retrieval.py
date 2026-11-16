@@ -7,6 +7,7 @@ import pytest
 
 from rag import storage
 from rag.config import EmbeddingConfig
+from rag.docling_client import DoclingConversionResult, ExtractedPage
 from rag.embeddings import EmbeddingError, OpenAICompatibleEmbedder
 from rag.ingest import ingest_directory
 from rag.opensearch_store import OpenSearchStoreError
@@ -144,3 +145,25 @@ def test_retrieve_chunks_propagates_embedder_http_failure(write, db_path, fake_s
     )
     with pytest.raises(EmbeddingError, match="HTTP 503"):
         retrieve_chunks("title", db_path, chunk_store=fake_store, embedder=bad_embedder)
+
+
+def test_retrieve_chunks_preserves_page_and_parser_lineage(write, db_path, fake_store, fake_embedder):
+    write("manual.pdf", b"%PDF-1.4\n...")
+
+    class _DoclingStub:
+        parser_key = "docling:ocr=0,lang=-,table=1"
+
+        def convert_bytes(self, filename: str, content: bytes) -> DoclingConversionResult:
+            return DoclingConversionResult(
+                pages=(ExtractedPage(page_no=3, text="# Manual\n\nQuy trình onboarding."),),
+                full_text="# Manual\n\nQuy trình onboarding.",
+                parser_key=self.parser_key,
+            )
+
+    ingest_directory(write.root, db_path, chunk_store=fake_store, embedder=fake_embedder, docling_client=_DoclingStub())
+    res = retrieve_chunks("onboarding", db_path, chunk_store=fake_store, embedder=fake_embedder, k=2)
+
+    assert len(res.hits) == 1
+    assert res.hits[0].start_page == 3
+    assert res.hits[0].end_page == 3
+    assert res.hits[0].parser == "docling:ocr=0,lang=-,table=1"

@@ -47,7 +47,7 @@ def test_cli_ingest_and_show_on_sample_corpus(tmp_path, db_path, monkeypatch, ca
     )
     ingest_out = capsys.readouterr().out
     assert code == 0
-    assert "new: 2" in ingest_out
+    assert "new: 3" in ingest_out
     assert "current passages:" in ingest_out
     assert "Dữ liệu tổng hợp" not in ingest_out
     assert "Hệ thống nhận tài liệu Markdown" not in ingest_out

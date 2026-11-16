@@ -1,4 +1,4 @@
-"""Ingest every Markdown file of a local directory into OpenSearch + SQLite metadata."""
+"""Ingest supported local documents into OpenSearch + SQLite metadata."""
 
 from __future__ import annotations
 
@@ -6,9 +6,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from rag import ids, storage
-from rag.chunking import ChunkConfig, split_markdown
-from rag.discovery import discover
+from rag.chunking import ChunkConfig, split_extracted_document
+from rag.config import DoclingConfig
+from rag.discovery import discover, is_plain_text
+from rag.docling_client import DoclingServeClient, ExtractedPage
 from rag.embeddings import Embedder
+from rag.extractors import PLAIN_TEXT_PARSER_KEY, DoclingConverter, sha256_hex
 from rag.normalize import DEFAULT_MAX_BYTES, RejectedInput, normalize_bytes, read_limited
 from rag.opensearch_store import ChunkStore
 
@@ -54,12 +57,20 @@ def ingest_directory(
     embedder: Embedder | None = None,
     config: ChunkConfig | None = None,
     max_bytes: int = DEFAULT_MAX_BYTES,
+    docling_client: DoclingConverter | None = None,
+    docling_config: DoclingConfig | None = None,
+    include_images: bool | None = None,
 ) -> RunReport:
-    """Scan ``root``, embed passages, and persist chunks in OpenSearch and metadata in SQLite."""
+    """Scan ``root``, extract/embed passages, and persist chunks in OpenSearch and SQLite."""
     config = config or ChunkConfig()
     root = root.resolve()
     if not root.is_dir():
         raise NotADirectoryError(str(root))
+
+    resolved_docling_cfg = docling_config or DoclingConfig()
+    resolved_include_images = (
+        include_images if include_images is not None else resolved_docling_cfg.include_images
+    )
 
     embedding_model = embedder.model if embedder is not None else None
     if embedder is not None and embedder.dimension is not None:
@@ -67,8 +78,18 @@ def ingest_directory(
     else:
         chunk_store.ensure_index()
 
-    discovery = discover(root)
+    discovery = discover(root, include_images=resolved_include_images)
     conn = storage.connect(db_path)
+    owned_docling_client: DoclingServeClient | None = None
+
+    def get_docling_client() -> DoclingConverter:
+        nonlocal owned_docling_client
+        if docling_client is not None:
+            return docling_client
+        if owned_docling_client is None:
+            owned_docling_client = DoclingServeClient(resolved_docling_cfg)
+        return owned_docling_client
+
     try:
         started_at = storage.utc_now()
         corpus = ids.corpus_id(str(root))
@@ -85,6 +106,12 @@ def ingest_directory(
                     conn,
                     chunk_store=chunk_store,
                     embedder=embedder,
+                    get_docling_client=get_docling_client,
+                    default_docling_parser_key=(
+                        docling_client.parser_key
+                        if docling_client is not None
+                        else resolved_docling_cfg.parser_key
+                    ),
                     corpus=corpus,
                     document=document,
                     path=path,
@@ -115,6 +142,8 @@ def ingest_directory(
         )
         return report
     finally:
+        if owned_docling_client is not None:
+            owned_docling_client.close()
         conn.close()
 
 
@@ -123,6 +152,8 @@ def _ingest_file(
     *,
     chunk_store: ChunkStore,
     embedder: Embedder | None,
+    get_docling_client,
+    default_docling_parser_key: str,
     corpus: str,
     document: str,
     path: Path,
@@ -132,23 +163,54 @@ def _ingest_file(
 ) -> FileResult:
     try:
         data = read_limited(path, max_bytes)
-        text = normalize_bytes(data, max_bytes)
     except RejectedInput as exc:
         return FileResult(source_path, "rejected", str(exc))
     except OSError as exc:
         return FileResult(source_path, "rejected", f"unreadable: {exc.strerror or type(exc).__name__}")
 
+    source_sha256 = sha256_hex(data)
     embedding_model = embedder.model if embedder is not None else None
-    revision = ids.revision_id(text)
     state = storage.get_document(conn, document)
-    if (
-        state is not None
-        and state.status == "active"
-        and state.current_revision_id == revision
-        and state.current_config_id == config.config_id
-        and state.current_embedding_model == embedding_model
-    ):
-        return FileResult(source_path, "unchanged")
+
+    pages: tuple[ExtractedPage, ...]
+    if is_plain_text(path):
+        try:
+            text = normalize_bytes(data, max_bytes)
+        except RejectedInput as exc:
+            return FileResult(source_path, "rejected", str(exc))
+        parser_key = PLAIN_TEXT_PARSER_KEY
+        revision = ids.revision_id(text)
+        if (
+            state is not None
+            and state.status == "active"
+            and state.current_revision_id == revision
+            and state.current_config_id == config.config_id
+            and state.current_embedding_model == embedding_model
+            and state.parser in (None, PLAIN_TEXT_PARSER_KEY)
+        ):
+            return FileResult(source_path, "unchanged")
+        pages = (ExtractedPage(page_no=None, text=text),)
+    else:
+        parser_key = default_docling_parser_key
+        if (
+            state is not None
+            and state.status == "active"
+            and state.source_sha256 == source_sha256
+            and state.parser == parser_key
+            and state.current_config_id == config.config_id
+            and state.current_embedding_model == embedding_model
+        ):
+            return FileResult(source_path, "unchanged")
+        try:
+            converted = get_docling_client().convert_bytes(path.name, data)
+        except RejectedInput as exc:
+            return FileResult(source_path, "rejected", str(exc))
+        except Exception as exc:
+            return FileResult(source_path, "failed", f"{type(exc).__name__}: {exc}")
+        text = converted.full_text
+        pages = converted.pages
+        parser_key = converted.parser_key
+        revision = ids.revision_id(text)
 
     outcome = "new" if state is None or state.status == "removed" else "updated"
     was_current_revision = (
@@ -158,7 +220,11 @@ def _ingest_file(
         and state.current_config_id == config.config_id
     )
     try:
-        passages = split_markdown(text, config)
+        _, passages = split_extracted_document(
+            [(p.page_no, p.text) for p in pages],
+            config,
+            parser=parser_key,
+        )
         vectors = embedder.embed_texts([p.text for p in passages]) if embedder is not None else None
         if vectors is not None and vectors:
             chunk_store.ensure_index(embedding_model=embedding_model, dimension=len(vectors[0]))
@@ -184,6 +250,8 @@ def _ingest_file(
             byte_size=len(data),
             config=config,
             embedding_model=embedding_model,
+            source_sha256=source_sha256,
+            parser=parser_key,
         )
     except Exception as exc:  # isolate the failure to this file
         return FileResult(source_path, "failed", f"{type(exc).__name__}: {exc}")

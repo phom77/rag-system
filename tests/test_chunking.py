@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from rag import ids
-from rag.chunking import ChunkConfig, split_markdown
+from rag.chunking import ChunkConfig, split_extracted_document, split_markdown
 from rag.normalize import normalize_bytes
 
 from conftest import SAMPLE_CORPUS
@@ -82,3 +82,20 @@ def test_ids_are_deterministic_and_config_sensitive():
 def test_invalid_config_is_refused(size, overlap):
     with pytest.raises(ValueError):
         ChunkConfig(chunk_size=size, chunk_overlap=overlap)
+
+
+def test_split_extracted_document_maps_page_ranges_across_passages():
+    cfg = ChunkConfig(chunk_size=120, chunk_overlap=20)
+    pages = [
+        (1, "# Title\n\nFirst page paragraph one. First page paragraph two."),
+        (2, "## Details\n\nSecond page content with more words to stay separate."),
+    ]
+    full_text, passages = split_extracted_document(pages, cfg, parser="docling:ocr=0,lang=-,table=1")
+
+    assert len(passages) >= 2
+    assert all(full_text[p.start_char : p.end_char] == p.text for p in passages)
+    assert passages[0].start_page == 1
+    assert passages[0].parser == "docling:ocr=0,lang=-,table=1"
+    assert any(p.start_page == 2 for p in passages)
+    assert passages[-1].end_page == 2
+    assert passages[-1].heading_path == ("Title", "Details")

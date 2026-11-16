@@ -1,1 +1,1 @@
-This plain-text file is not Markdown and must be ignored by discovery.
+Ghi chú vận hành dạng văn bản thuần (plain text).

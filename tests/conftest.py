@@ -88,6 +88,9 @@ class FakeChunkStore:
                 "is_current": True,
                 "embedding_model": embedding_model,
                 "embedding_dim": len(embeddings[idx]) if embeddings is not None else None,
+                "start_page": passage.start_page,
+                "end_page": passage.end_page,
+                "parser": passage.parser,
             }
             if embeddings is not None and embedding_model is not None:
                 record[embedding_field_name(embedding_model)] = list(embeddings[idx])
@@ -131,6 +134,9 @@ class FakeChunkStore:
                 is_current=bool(r["is_current"]),
                 embedding_model=r["embedding_model"],  # type: ignore[arg-type]
                 embedding_dim=r["embedding_dim"],  # type: ignore[arg-type]
+                start_page=r.get("start_page"),  # type: ignore[arg-type]
+                end_page=r.get("end_page"),  # type: ignore[arg-type]
+                parser=r.get("parser"),  # type: ignore[arg-type]
             )
             for r in matched
         ]
