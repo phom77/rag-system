@@ -19,7 +19,7 @@ Implement against [vector-retrieval spec](specs/vector-retrieval/spec.md), [grou
 
 ## 4. Terminal Q&A entry points (`rag ask` & `rag chat`)
 
-- [ ] 4.1 Wire one-shot `rag ask "<prompt>"` and interactive prompt loop (`rag ask` without prompt and `rag chat` alias) in `src/rag/cli.py`, formatting grounded answers with verified citations, explicit `[No answer]` messages, distinct dependency exit codes, and clean `/exit` / EOF termination. Verify with CLI unit/subprocess tests in `tests/test_cli.py` covering one-shot answer, `no-answer`, dependency error exit status, interactive multi-prompt session recovery after an error, and blank prompt handling.
+- [x] 4.1 Wire one-shot `rag ask "<prompt>"` and interactive prompt loop (`rag ask` without prompt and `rag chat` alias) in `src/rag/cli.py`, formatting grounded answers with verified citations, explicit `[No answer]` messages, distinct dependency exit codes, and clean `/exit` / EOF termination. Verify with CLI unit/subprocess tests in `tests/test_cli.py` covering one-shot answer, `no-answer`, dependency error exit status, interactive multi-prompt session recovery after an error, and blank prompt handling.
 - [ ] 4.2 Update `README.md` with `rag search`, `rag ask`, and `rag chat` examples and `.env` LLM configuration notes, then run `.venv/bin/pytest -v`, `RAG_RUN_OPENSEARCH_IT=1 .venv/bin/pytest -v` (with Docker OpenSearch running), and `openspec validate terminal-grounded-qa --strict`.
 
 ## Workflow follow-up

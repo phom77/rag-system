@@ -1,4 +1,4 @@
-"""Command-line interface: ``rag ingest``, ``rag show``, ``rag search``."""
+"""Command-line interface: ``rag ingest``, ``rag show``, ``rag search``, ``rag ask``, ``rag chat``."""
 
 from __future__ import annotations
 
@@ -8,11 +8,13 @@ from pathlib import Path
 
 from rag import storage
 from rag.chunking import DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE, ChunkConfig
-from rag.config import ConfigError, EmbeddingConfig, OpenSearchConfig, load_env
+from rag.config import ConfigError, EmbeddingConfig, LLMConfig, OpenSearchConfig, load_env
 from rag.embeddings import EmbeddingError, OpenAICompatibleEmbedder
 from rag.ingest import ingest_directory
+from rag.llm import LLMError, OpenAICompatibleLLM
 from rag.normalize import DEFAULT_MAX_BYTES
 from rag.opensearch_store import OpenSearchChunkStore, OpenSearchStoreError, create_client
+from rag.qa import QAResult, answer_question
 from rag.retrieval import DEFAULT_TOP_K, QueryValidationError, RetrievalError, retrieve_chunks
 
 DEFAULT_DB = Path("data/rag.sqlite3")
@@ -66,6 +68,37 @@ def _add_embedding_args(parser: argparse.ArgumentParser, *, include_batch_size: 
         )
 
 
+def _add_qa_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"SQLite metadata database (default: {DEFAULT_DB})")
+    parser.add_argument("--root", type=Path, help="ingested directory, required if several corpora exist")
+    parser.add_argument("--k", type=_positive_int, default=DEFAULT_TOP_K, help=f"number of passages (default: {DEFAULT_TOP_K})")
+    parser.add_argument("--min-score", type=float, default=None, help="minimum similarity score threshold")
+    _add_opensearch_args(parser)
+    _add_embedding_args(parser)
+    parser.add_argument(
+        "--llm-url",
+        default=None,
+        help="OpenAI-compatible /v1 base URL for LLM (defaults to RAG_LLM_BASE_URL or RAG_EMBEDDING_BASE_URL)",
+    )
+    parser.add_argument(
+        "--llm-model",
+        default=None,
+        help="LLM model ID (defaults to RAG_LLM_MODEL)",
+    )
+    parser.add_argument(
+        "--temperature",
+        type=float,
+        default=None,
+        help="Sampling temperature (defaults to RAG_LLM_TEMPERATURE or 0.0)",
+    )
+    parser.add_argument(
+        "--max-tokens",
+        type=_positive_int,
+        default=None,
+        help="Maximum response tokens (defaults to RAG_LLM_MAX_TOKENS or 1024)",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="rag", description="Markdown ingestion with OpenSearch chunks and embeddings.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -113,6 +146,13 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--min-score", type=float, default=None, help="minimum similarity score threshold")
     _add_opensearch_args(search)
     _add_embedding_args(search)
+
+    ask = sub.add_parser("ask", help="ask a question from the terminal (one-shot or interactive)")
+    ask.add_argument("prompt", nargs="?", default=None, help="question prompt (omit to enter interactive mode)")
+    _add_qa_args(ask)
+
+    chat = sub.add_parser("chat", help="start an interactive terminal Q&A session")
+    _add_qa_args(chat)
     return parser
 
 
@@ -257,6 +297,111 @@ def _cmd_search(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _print_qa_result(result: QAResult) -> None:
+    if result.status == "no_answer":
+        print(f"[No answer] {result.answer}")
+        return
+
+    print("Answer:")
+    print(result.answer)
+    print()
+    print("Citations:")
+    for cit in result.citations:
+        heading = " > ".join(cit.heading_path) or "-"
+        print(
+            f"  [{cit.label}] {cit.source_path}  lines {cit.start_line}-{cit.end_line}"
+            f"  rev {cit.revision_id[:12]}  headings: {heading}"
+        )
+
+
+def _verify_corpus_exists(db_path: Path, root_path: Path | None) -> storage.CorpusRecord:
+    if not db_path.is_file():
+        raise storage.CorpusResolutionError(f"database not found: {db_path}")
+    conn = storage.connect(db_path)
+    try:
+        return storage.resolve_corpus(conn, root_path)
+    finally:
+        conn.close()
+
+
+def _cmd_ask_or_chat(args: argparse.Namespace, *, force_interactive: bool) -> int:
+    prompt_arg = None if force_interactive else args.prompt
+    if prompt_arg is not None and not prompt_arg.strip():
+        raise QueryValidationError("prompt must not be empty")
+
+    chunk_store = _build_chunk_store(args)
+    emb_config = EmbeddingConfig.from_env(
+        base_url=args.embedding_url,
+        model=args.embedding_model,
+    )
+    llm_config = LLMConfig.from_env(
+        base_url=args.llm_url,
+        model=args.llm_model,
+        temperature=args.temperature,
+        max_tokens=args.max_tokens,
+    )
+    embedder = OpenAICompatibleEmbedder(emb_config)
+    llm = OpenAICompatibleLLM(llm_config)
+
+    try:
+        if prompt_arg is not None:
+            result = answer_question(
+                prompt_arg,
+                args.db,
+                chunk_store=chunk_store,
+                embedder=embedder,
+                llm=llm,
+                root_path=args.root,
+                k=args.k,
+                min_score=args.min_score,
+            )
+            _print_qa_result(result)
+            return EXIT_OK
+
+        corpus = _verify_corpus_exists(args.db, args.root)
+        print(
+            f"Interactive RAG Q&A (corpus: {corpus.root_path}, model: {llm.model}). "
+            "Type '/exit' or Ctrl+D to quit."
+        )
+        while True:
+            sys.stdout.write("rag> ")
+            sys.stdout.flush()
+            try:
+                line = sys.stdin.readline()
+            except KeyboardInterrupt:
+                print()
+                break
+            if line == "":
+                print()
+                break
+            prompt_text = line.strip()
+            if not prompt_text:
+                continue
+            if prompt_text.lower() in {"/exit", "/quit", "exit", "quit"}:
+                print("Bye.")
+                break
+            try:
+                result = answer_question(
+                    prompt_text,
+                    args.db,
+                    chunk_store=chunk_store,
+                    embedder=embedder,
+                    llm=llm,
+                    root_path=args.root,
+                    k=args.k,
+                    min_score=args.min_score,
+                )
+            except (QueryValidationError, RetrievalError, OpenSearchStoreError, EmbeddingError, LLMError) as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                continue
+            _print_qa_result(result)
+            print()
+        return EXIT_OK
+    finally:
+        embedder.close()
+        llm.close()
+
+
 def main(argv: list[str] | None = None) -> int:
     load_env()
     args = build_parser().parse_args(argv)
@@ -265,7 +410,11 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_ingest(args)
         if args.command == "show":
             return _cmd_show(args)
-        return _cmd_search(args)
+        if args.command == "search":
+            return _cmd_search(args)
+        if args.command == "ask":
+            return _cmd_ask_or_chat(args, force_interactive=False)
+        return _cmd_ask_or_chat(args, force_interactive=True)
     except (
         storage.SchemaError,
         storage.CorpusResolutionError,
@@ -275,6 +424,6 @@ def main(argv: list[str] | None = None) -> int:
     ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE
-    except (OpenSearchStoreError, EmbeddingError) as exc:
+    except (OpenSearchStoreError, EmbeddingError, LLMError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_DEPENDENCY
