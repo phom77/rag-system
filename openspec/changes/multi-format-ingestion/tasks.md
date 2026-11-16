@@ -4,8 +4,8 @@ Implement against [multi-format-ingestion spec](specs/multi-format-ingestion/spe
 
 ## 1. Infrastructure, config & SQLite v3 migration
 
-- [ ] 1.1 Add `docling-serve` service (`ghcr.io/docling-project/docling-serve-cpu:latest`, port `127.0.0.1:5001:5001`, `/health` healthcheck, `profiles: ["docling"]`) to `docker-compose.yml`, add `RAG_DOCLING_*` settings to `.env.example`, and implement `DoclingConfig` in `src/rag/config.py`. Verify with unit tests in `tests/test_config.py` covering defaults, boolean/language parsing, URL validation, and `parser_key` determinism.
-- [ ] 1.2 Upgrade `src/rag/storage.py` to `SCHEMA_VERSION = 3` (adding `source_sha256` and `parser` columns on `documents`, implementing non-destructive `v2 -> v3` migration, and refusing unknown versions). Verify with unit tests in `tests/test_storage.py` covering fresh v3 schema, v2 -> v3 migration preserving active revisions, and `source_sha256` / `parser` persistence.
+- [x] 1.1 Add `docling-serve` service (`ghcr.io/docling-project/docling-serve-cpu:latest`, port `127.0.0.1:5001:5001`, `/health` healthcheck, `profiles: ["docling"]`) to `docker-compose.yml`, add `RAG_DOCLING_*` settings to `.env.example`, and implement `DoclingConfig` in `src/rag/config.py`. Verify with unit tests in `tests/test_config.py` covering defaults, boolean/language parsing, URL validation, and `parser_key` determinism.
+- [x] 1.2 Upgrade `src/rag/storage.py` to `SCHEMA_VERSION = 3` (adding `source_sha256` and `parser` columns on `documents`, implementing non-destructive `v2 -> v3` migration, and refusing unknown versions). Verify with unit tests in `tests/test_storage.py` covering fresh v3 schema, v2 -> v3 migration preserving active revisions, and `source_sha256` / `parser` persistence.
 
 ## 2. Multi-format discovery & Docling Serve client
 

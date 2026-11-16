@@ -26,7 +26,7 @@ def test_sqlite_v2_schema_has_no_chunks_table(db_path):
         }
         assert "chunks" not in tables
         assert {"corpora", "documents", "revisions", "chunk_configs", "runs", "run_files"} <= tables
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
     finally:
         conn.close()
 
@@ -59,7 +59,7 @@ def test_v1_database_migrates_to_v2_and_drops_chunks(db_path):
 
     conn = storage.connect(db_path)
     try:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
         tables = {
             row[0]
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
@@ -245,5 +245,63 @@ def test_resolve_corpus_auto_single_disambiguates_multiple_and_rejects_unknown(
 
         with pytest.raises(storage.CorpusResolutionError, match="corpus not registered"):
             storage.resolve_corpus(conn, tmp_path / "unknown")
+    finally:
+        conn.close()
+
+
+def test_v2_database_migrates_to_v3_preserving_active_documents_and_persists_parser(db_path):
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(db_path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE corpora (corpus_id TEXT PRIMARY KEY, root_path TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL);
+            CREATE TABLE documents (
+                doc_id TEXT PRIMARY KEY, corpus_id TEXT NOT NULL, source_path TEXT NOT NULL,
+                status TEXT NOT NULL, current_revision_id TEXT, current_config_id TEXT,
+                current_embedding_model TEXT, updated_at TEXT NOT NULL
+            );
+            CREATE TABLE revisions (
+                doc_id TEXT NOT NULL, revision_id TEXT NOT NULL, content TEXT NOT NULL,
+                byte_size INTEGER NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (doc_id, revision_id)
+            );
+            CREATE TABLE chunk_configs (config_id TEXT PRIMARY KEY, settings_json TEXT NOT NULL);
+            CREATE TABLE runs (run_id INTEGER PRIMARY KEY AUTOINCREMENT, corpus_id TEXT NOT NULL,
+                config_id TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT NOT NULL, counts_json TEXT NOT NULL);
+            CREATE TABLE run_files (run_id INTEGER NOT NULL, source_path TEXT NOT NULL,
+                outcome TEXT NOT NULL, reason TEXT, PRIMARY KEY (run_id, source_path, outcome));
+            INSERT INTO corpora VALUES ('c1', '/tmp/c1', '2026-01-01');
+            INSERT INTO documents VALUES ('d1', 'c1', 'a.md', 'active', 'r1', 'cfg1', 'm1', '2026-01-01');
+            PRAGMA user_version = 2;
+            """
+        )
+
+    conn = storage.connect(db_path)
+    try:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        doc = storage.get_document(conn, "d1")
+        assert doc is not None
+        assert doc.current_revision_id == "r1"
+        assert doc.current_config_id == "cfg1"
+        assert doc.current_embedding_model == "m1"
+        assert doc.source_sha256 is None
+        assert doc.parser is None
+
+        storage.store_revision(
+            conn,
+            corpus="c1",
+            document="d2",
+            source_path="spec.pdf",
+            revision="r2",
+            content="# Spec",
+            byte_size=123,
+            config=ChunkConfig(),
+            embedding_model="m1",
+            source_sha256="abc123",
+            parser="docling:ocr=0,lang=-,table=1",
+        )
+        doc2 = storage.get_document(conn, "d2")
+        assert doc2 is not None
+        assert doc2.source_sha256 == "abc123"
+        assert doc2.parser == "docling:ocr=0,lang=-,table=1"
     finally:
         conn.close()
