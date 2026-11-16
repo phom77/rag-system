@@ -1,4 +1,4 @@
-"""Discover Markdown source files in a local directory."""
+"""Discover supported plain-text and rich document files in a local directory."""
 
 from __future__ import annotations
 
@@ -7,6 +7,45 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 MARKDOWN_SUFFIXES = frozenset({".md", ".markdown"})
+PLAIN_TEXT_SUFFIXES = frozenset({".md", ".markdown", ".txt"})
+DOCLING_DOCUMENT_SUFFIXES = frozenset(
+    {
+        ".pdf",
+        ".docx",
+        ".docm",
+        ".dotx",
+        ".dotm",
+        ".pptx",
+        ".pptm",
+        ".potx",
+        ".potm",
+        ".ppsx",
+        ".ppsm",
+        ".xlsx",
+        ".xls",
+        ".csv",
+        ".html",
+        ".htm",
+        ".xhtml",
+        ".adoc",
+        ".asciidoc",
+        ".asc",
+    }
+)
+IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".tiff", ".bmp", ".webp"})
+
+
+def is_plain_text(path: Path) -> bool:
+    """Return True when ``path`` is handled locally without Docling."""
+    return path.suffix.lower() in PLAIN_TEXT_SUFFIXES
+
+
+def is_supported_filename(name: str, *, include_images: bool = False) -> bool:
+    """Return True when ``name`` has an enabled document extension."""
+    suffix = Path(name).suffix.lower()
+    if suffix in PLAIN_TEXT_SUFFIXES or suffix in DOCLING_DOCUMENT_SUFFIXES:
+        return True
+    return include_images and suffix in IMAGE_SUFFIXES
 
 
 @dataclass
@@ -31,16 +70,12 @@ def _is_hidden(name: str) -> bool:
     return name.startswith(".")
 
 
-def _is_markdown(name: str) -> bool:
-    return Path(name).suffix.lower() in MARKDOWN_SUFFIXES
-
-
-def discover(root: Path) -> DiscoveryResult:
-    """Walk ``root`` recursively and select Markdown files.
+def discover(root: Path, *, include_images: bool = False) -> DiscoveryResult:
+    """Walk ``root`` recursively and select supported documents.
 
     Hidden files and directories are ignored. Symbolic links are never
-    followed; links to Markdown files and to directories are reported as
-    skipped. Files are returned sorted by their relative POSIX path.
+    followed; links to files and directories are reported as skipped.
+    Files are returned sorted by their relative POSIX path.
     """
     root = root.resolve()
     result = DiscoveryResult(root=root)
@@ -67,7 +102,7 @@ def discover(root: Path) -> DiscoveryResult:
         dirnames[:] = sorted(kept_dirs)
 
         for name in filenames:
-            if _is_hidden(name) or not _is_markdown(name):
+            if _is_hidden(name) or not is_supported_filename(name, include_images=include_images):
                 continue
             path = current / name
             if path.is_symlink():

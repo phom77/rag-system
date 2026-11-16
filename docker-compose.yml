@@ -39,5 +39,21 @@ services:
       - "127.0.0.1:${OPENSEARCH_DASHBOARDS_PORT:-5601}:5601"
     restart: unless-stopped
 
+  docling-serve:
+    image: ghcr.io/docling-project/docling-serve-cpu:latest
+    container_name: ${COMPOSE_PROJECT_NAME:-rag}-docling-serve
+    profiles: ["docling"]
+    environment:
+      - DOCLING_SERVE_ENABLE_UI=${DOCLING_SERVE_ENABLE_UI:-false}
+    ports:
+      - "127.0.0.1:${DOCLING_PORT:-5001}:5001"
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:5001/health', timeout=2)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 20s
+    restart: unless-stopped
+
 volumes:
   opensearch-data:

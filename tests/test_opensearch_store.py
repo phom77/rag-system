@@ -180,3 +180,26 @@ def test_knn_search_targets_normalized_model_field():
     assert len(hits) == 1
     knn_query = client.search_bodies[-1]["query"]["knn"]
     assert "chunk_embedding_qwen3_embedding_4b_q8_0" in knn_query
+
+
+def test_store_persists_and_reads_page_and_parser_lineage():
+    client = _FakeOpenSearchClient()
+    store = OpenSearchChunkStore(client, index_name="rag_chunks")
+    store.ensure_index(embedding_model="m1", dimension=2)
+    cfg = ChunkConfig()
+    store.upsert_revision_chunks(
+        corpus="c1",
+        document="d1",
+        source_path="guide.pdf",
+        revision="r1",
+        config=cfg,
+        passages=[Passage(0, "page body", 0, 9, 1, 1, ("Title",), start_page=2, end_page=3, parser="docling:ocr=0,lang=-,table=1")],
+        embedding_model="m1",
+        embeddings=[[0.5, 0.5]],
+    )
+
+    passages = store.current_passages("d1")
+    assert len(passages) == 1
+    assert passages[0].start_page == 2
+    assert passages[0].end_page == 3
+    assert passages[0].parser == "docling:ocr=0,lang=-,table=1"

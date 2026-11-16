@@ -47,7 +47,7 @@ def test_cli_ingest_and_show_on_sample_corpus(tmp_path, db_path, monkeypatch, ca
     )
     ingest_out = capsys.readouterr().out
     assert code == 0
-    assert "new: 2" in ingest_out
+    assert "new: 3" in ingest_out
     assert "current passages:" in ingest_out
     assert "Dữ liệu tổng hợp" not in ingest_out
     assert "Hệ thống nhận tài liệu Markdown" not in ingest_out
@@ -268,3 +268,95 @@ def test_cli_interactive_ask_and_chat_recover_after_error_and_exit_cleanly(
     captured_chat = capsys.readouterr()
     assert chat_code == 0
     assert "Phiên chat hoạt động." in captured_chat.out
+
+
+def test_cli_multi_format_ingest_skips_unchanged_pdf_and_formats_page_citations(
+    write, db_path, monkeypatch, capsys
+):
+    import httpx
+    from rag import ingest as ingest_mod
+    from rag.docling_client import DoclingServeClient
+
+    write("readme.md", "# Readme\n\nMarkdown note.\n")
+    write("memo.txt", "Plain text memo.\n")
+    write("manual.pdf", b"%PDF-1.4\nfake")
+
+    docling_requests: list[str] = []
+
+    def docling_handler(request: httpx.Request) -> httpx.Response:
+        docling_requests.append(request.url.path)
+        return httpx.Response(
+            200,
+            json={
+                "status": "success",
+                "document": {
+                    "json_content": {
+                        "texts": [
+                            {"label": "section_header", "level": 1, "text": "Quy định", "prov": [{"page_no": 2}]},
+                            {"label": "text", "text": "Nghỉ phép năm 12 ngày.", "prov": [{"page_no": 2}]},
+                        ]
+                    }
+                },
+            },
+        )
+
+    class _PageKeywordEmbedder:
+        model = "qwen3-embedding:4b-q8_0"
+        dimension = 3
+
+        def embed_texts(self, texts):
+            return [
+                [1.0, 0.1, 0.1] if ("nghỉ phép" in t.lower() or "quy định" in t.lower()) else [0.1, 1.0, 0.1]
+                for t in texts
+            ]
+
+        def close(self) -> None:
+            pass
+
+    store = FakeChunkStore()
+    embedder = _PageKeywordEmbedder()
+    llm = _FakeCliLLM(
+        [
+            json.dumps(
+                {
+                    "status": "answered",
+                    "answer": "Nhân viên được nghỉ phép năm 12 ngày.",
+                    "citations": ["C1"],
+                }
+            )
+        ]
+    )
+    _wire_fake_services(monkeypatch, store, embedder, llm)
+    monkeypatch.setattr(
+        ingest_mod,
+        "DoclingServeClient",
+        lambda cfg: DoclingServeClient(cfg, client=httpx.Client(transport=httpx.MockTransport(docling_handler))),
+    )
+
+    first_code = cli.main(["ingest", str(write.root), "--db", str(db_path)])
+    first_out = capsys.readouterr().out
+    assert first_code == 0
+    assert "new: 3" in first_out
+    assert docling_requests == ["/v1/convert/file"]
+
+    # Re-ingest unchanged folder must not call docling-serve again.
+    second_code = cli.main(["ingest", str(write.root), "--db", str(db_path)])
+    second_out = capsys.readouterr().out
+    assert second_code == 0
+    assert "unchanged: 3" in second_out
+    assert docling_requests == ["/v1/convert/file"]
+
+    show_code = cli.main(["show", "manual.pdf", "--db", str(db_path)])
+    show_out = capsys.readouterr().out
+    assert show_code == 0
+    assert "page 2" in show_out
+
+    search_code = cli.main(["search", "nghỉ phép", "--db", str(db_path), "--k", "1"])
+    search_out = capsys.readouterr().out
+    assert search_code == 0
+    assert "manual.pdf  page 2" in search_out
+
+    ask_code = cli.main(["ask", "Nghỉ phép năm bao nhiêu ngày?", "--db", str(db_path), "--k", "1"])
+    ask_out = capsys.readouterr().out
+    assert ask_code == 0
+    assert "manual.pdf  page 2" in ask_out

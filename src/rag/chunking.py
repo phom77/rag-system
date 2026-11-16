@@ -5,6 +5,7 @@ from __future__ import annotations
 import bisect
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from importlib.metadata import version
@@ -71,6 +72,9 @@ class Passage:
     start_line: int
     end_line: int
     heading_path: tuple[str, ...]
+    start_page: int | None = None
+    end_page: int | None = None
+    parser: str | None = None
 
 
 def _heading_events(text: str) -> list[tuple[int, int, str]]:
@@ -155,3 +159,56 @@ def split_markdown(text: str, config: ChunkConfig) -> list[Passage]:
         )
         cursor = start
     return passages
+
+
+def split_extracted_document(
+    pages: Sequence[tuple[int | None, str]],
+    config: ChunkConfig,
+    *,
+    parser: str | None = None,
+) -> tuple[str, list[Passage]]:
+    """Join extracted pages, split into passages, and map char spans back to page ranges."""
+    parts: list[str] = []
+    page_spans: list[tuple[int, int, int]] = []
+    offset = 0
+    for page_no, page_text in pages:
+        if not page_text.strip():
+            continue
+        if parts:
+            offset += 2  # "\n\n" separator
+        start = offset
+        end = start + len(page_text)
+        parts.append(page_text)
+        if page_no is not None:
+            page_spans.append((start, end, page_no))
+        offset = end
+
+    full_text = "\n\n".join(parts)
+    if not full_text.strip():
+        return "", []
+
+    raw_passages = split_markdown(full_text, config)
+    mapped: list[Passage] = []
+    for p in raw_passages:
+        overlapping = [
+            page_no
+            for span_start, span_end, page_no in page_spans
+            if span_end > p.start_char and span_start < p.end_char
+        ]
+        start_page = min(overlapping) if overlapping else None
+        end_page = max(overlapping) if overlapping else None
+        mapped.append(
+            Passage(
+                ordinal=p.ordinal,
+                text=p.text,
+                start_char=p.start_char,
+                end_char=p.end_char,
+                start_line=p.start_line,
+                end_line=p.end_line,
+                heading_path=p.heading_path,
+                start_page=start_page,
+                end_page=end_page,
+                parser=parser,
+            )
+        )
+    return full_text, mapped

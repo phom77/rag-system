@@ -12,7 +12,7 @@ from pathlib import Path
 from rag import ids
 from rag.chunking import ChunkConfig
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _SCHEMA = """
 CREATE TABLE corpora (
@@ -29,6 +29,8 @@ CREATE TABLE documents (
     current_revision_id     TEXT,
     current_config_id       TEXT,
     current_embedding_model TEXT,
+    source_sha256           TEXT,
+    parser                  TEXT,
     updated_at              TEXT NOT NULL,
     UNIQUE (corpus_id, source_path)
 );
@@ -90,6 +92,8 @@ class DocumentState:
     current_revision_id: str | None
     current_config_id: str | None
     current_embedding_model: str | None
+    source_sha256: str | None = None
+    parser: str | None = None
 
 
 def utc_now() -> str:
@@ -116,6 +120,10 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
         return
     if current == 1:
         _migrate_v1_to_v2(conn)
+        _migrate_v2_to_v3(conn)
+        return
+    if current == 2:
+        _migrate_v2_to_v3(conn)
         return
     has_tables = conn.execute("SELECT count(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0]
     if current != 0 or has_tables:
@@ -152,6 +160,22 @@ def _migrate_v1_to_v2(conn: sqlite3.Connection) -> None:
             """
         )
         conn.execute("DROP TABLE IF EXISTS chunks")
+        conn.execute("PRAGMA user_version = 2")
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def _migrate_v2_to_v3(conn: sqlite3.Connection) -> None:
+    """Upgrade a v2 SQLite database to track source file SHA-256 and parser key."""
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(documents)").fetchall()}
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if "source_sha256" not in cols:
+            conn.execute("ALTER TABLE documents ADD COLUMN source_sha256 TEXT")
+        if "parser" not in cols:
+            conn.execute("ALTER TABLE documents ADD COLUMN parser TEXT")
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.execute("COMMIT")
     except Exception:
@@ -216,7 +240,8 @@ def corpus_embedding_models(conn: sqlite3.Connection, corpus_id: str) -> list[st
 def get_document(conn: sqlite3.Connection, document: str) -> DocumentState | None:
     row = conn.execute(
         """
-        SELECT doc_id, status, current_revision_id, current_config_id, current_embedding_model
+        SELECT doc_id, status, current_revision_id, current_config_id,
+               current_embedding_model, source_sha256, parser
         FROM documents
         WHERE doc_id = ?
         """,
@@ -236,6 +261,8 @@ def store_revision(
     byte_size: int,
     config: ChunkConfig,
     embedding_model: str | None = None,
+    source_sha256: str | None = None,
+    parser: str | None = None,
 ) -> None:
     """Store a document revision and update active pointers atomically."""
     now = utc_now()
@@ -267,10 +294,12 @@ def store_revision(
                 current_revision_id = ?,
                 current_config_id = ?,
                 current_embedding_model = ?,
+                source_sha256 = ?,
+                parser = ?,
                 updated_at = ?
             WHERE doc_id = ?
             """,
-            (revision, config.config_id, embedding_model, now, document),
+            (revision, config.config_id, embedding_model, source_sha256, parser, now, document),
         )
         conn.execute("COMMIT")
     except BaseException:
@@ -304,6 +333,8 @@ def apply_removed(conn: sqlite3.Connection, doc_ids: Iterable[str]) -> None:
                 current_revision_id = NULL,
                 current_config_id = NULL,
                 current_embedding_model = NULL,
+                source_sha256 = NULL,
+                parser = NULL,
                 updated_at = ?
             WHERE doc_id = ?
             """,

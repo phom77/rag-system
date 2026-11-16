@@ -5,6 +5,8 @@ from collections.abc import Sequence
 
 import pytest
 
+from rag.config import DoclingConfig
+from rag.docling_client import DoclingConversionResult, ExtractedPage
 from rag.ingest import ingest_directory
 from rag.llm import ChatMessage, LLMError
 from rag.qa import answer_question
@@ -215,3 +217,53 @@ def test_answer_question_raises_llm_error_on_non_json_reply(write, db_path, fake
     llm = FakeLLM(["Plain text without JSON"])
     with pytest.raises(LLMError, match="non-JSON"):
         answer_question("What is Doc?", db_path, chunk_store=fake_store, embedder=fake_embedder, llm=llm)
+
+
+def test_answer_question_preserves_pdf_page_lineage_in_evidence_and_citations(
+    write, db_path, fake_store, fake_embedder
+):
+    write("policy.pdf", b"%PDF-1.4\n...")
+
+    class _DoclingStub:
+        parser_key = "docling:ocr=0,lang=-,table=1"
+
+        def convert_bytes(self, filename: str, content: bytes) -> DoclingConversionResult:
+            return DoclingConversionResult(
+                pages=(ExtractedPage(page_no=4, text="# Bảo mật\n\nKhóa màn hình sau 5 phút."),),
+                full_text="# Bảo mật\n\nKhóa màn hình sau 5 phút.",
+                parser_key=self.parser_key,
+            )
+
+    ingest_directory(
+        write.root,
+        db_path,
+        chunk_store=fake_store,
+        embedder=fake_embedder,
+        docling_client=_DoclingStub(),
+        docling_config=DoclingConfig(),
+    )
+
+    llm = FakeLLM(
+        [
+            json.dumps(
+                {
+                    "status": "answered",
+                    "answer": "Khóa màn hình sau 5 phút.",
+                    "citations": ["C1"],
+                }
+            )
+        ]
+    )
+    res = answer_question(
+        "Sau bao lâu phải khóa màn hình?",
+        db_path,
+        chunk_store=fake_store,
+        embedder=fake_embedder,
+        llm=llm,
+    )
+
+    assert 'pages="4"' in llm.calls[0][1].content
+    assert res.status == "answered"
+    assert res.citations[0].source_path == "policy.pdf"
+    assert res.citations[0].start_page == 4
+    assert res.citations[0].end_page == 4

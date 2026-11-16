@@ -46,8 +46,8 @@ def test_live_opensearch_https_2560_dim_lifecycle_and_knn_search(tmp_path, db_pa
     try:
         first = ingest_directory(corpus, db_path, chunk_store=store, embedder=embedder, config=cfg)
         assert first.exit_code == 0
-        assert first.counts["new"] == 2
-        assert first.total_passages >= 2
+        assert first.counts["new"] == 3
+        assert first.total_passages >= 3
 
         mapping = client.indices.get_mapping(index=os_config.index_name)
         props = mapping[os_config.index_name]["mappings"]["properties"]
@@ -63,7 +63,7 @@ def test_live_opensearch_https_2560_dim_lifecycle_and_knn_search(tmp_path, db_pa
 
         # Idempotent rerun should leave total passages unchanged.
         second = ingest_directory(corpus, db_path, chunk_store=store, embedder=embedder, config=cfg)
-        assert second.counts["unchanged"] == 2
+        assert second.counts["unchanged"] == 3
         assert second.total_passages == first.total_passages
 
         # Edit one file, delete the other, and rerun.
@@ -71,8 +71,9 @@ def test_live_opensearch_https_2560_dim_lifecycle_and_knn_search(tmp_path, db_pa
         (corpus / "guides" / "release-notes.markdown").unlink()
         third = ingest_directory(corpus, db_path, chunk_store=store, embedder=embedder, config=cfg)
         assert third.counts["updated"] == 1
+        assert third.counts["unchanged"] == 1
         assert third.counts["removed"] == 1
-        assert third.total_passages == 1
+        assert third.total_passages == 2
 
         conn = storage.connect(db_path)
         try:
@@ -87,14 +88,13 @@ def test_live_opensearch_https_2560_dim_lifecycle_and_knn_search(tmp_path, db_pa
         # Verify real faiss cosinesimil kNN query works end-to-end.
         query_vec = _unit_vector(2560, 0)
         hits = store.knn_search(query_vec, embedding_model="qwen3-embedding:4b-q8_0", k=3)
-        assert len(hits) == 1
-        assert "Nội dung mới hoàn toàn." in hits[0]["text"]
+        assert len(hits) == 2
+        assert any("Nội dung mới hoàn toàn." in h["text"] for h in hits)
 
         # Verify scoped retrieve_chunks pipeline against live OpenSearch + SQLite.
         retrieved = retrieve_chunks("Nội dung mới", db_path, chunk_store=store, embedder=embedder, k=3)
-        assert len(retrieved.hits) == 1
-        assert retrieved.hits[0].source_path == "huong-dan-van-hanh.md"
-        assert retrieved.hits[0].start_line == 1
+        assert len(retrieved.hits) == 2
+        assert any(h.source_path == "huong-dan-van-hanh.md" and h.start_line == 1 for h in retrieved.hits)
     finally:
         if client.indices.exists(index=os_config.index_name):
             client.indices.delete(index=os_config.index_name)

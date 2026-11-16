@@ -19,6 +19,9 @@ DEFAULT_EMBEDDING_TIMEOUT = 120.0
 DEFAULT_LLM_TIMEOUT = 120.0
 DEFAULT_LLM_TEMPERATURE = 0.0
 DEFAULT_LLM_MAX_TOKENS = 1024
+DEFAULT_DOCLING_URL = "http://127.0.0.1:5001"
+DEFAULT_DOCLING_TIMEOUT = 300.0
+DEFAULT_DOCLING_OCR_LANGUAGES = ("vi", "en")
 
 
 class ConfigError(Exception):
@@ -248,4 +251,77 @@ class LLMConfig:
             timeout=timeout,
             temperature=resolved_temp,
             max_tokens=resolved_max_tokens,
+        )
+
+
+def _parse_languages(raw: str | None, default: tuple[str, ...]) -> tuple[str, ...]:
+    if raw is None or not raw.strip():
+        return default
+    parts = [item.strip() for item in raw.split(",") if item.strip()]
+    if not parts:
+        return default
+    return tuple(dict.fromkeys(parts))
+
+
+@dataclass(frozen=True)
+class DoclingConfig:
+    """Connection and conversion settings for ``docling-serve``."""
+
+    url: str = DEFAULT_DOCLING_URL
+    timeout: float = DEFAULT_DOCLING_TIMEOUT
+    ocr: bool = False
+    ocr_languages: tuple[str, ...] = DEFAULT_DOCLING_OCR_LANGUAGES
+    table_structure: bool = True
+    include_images: bool = False
+
+    def __post_init__(self) -> None:
+        if not self.url or not self.url.startswith(("http://", "https://")):
+            raise ConfigError("RAG_DOCLING_URL must start with http:// or https://")
+        if self.timeout <= 0:
+            raise ConfigError("RAG_DOCLING_TIMEOUT must be positive")
+        if not self.ocr_languages:
+            raise ConfigError("RAG_DOCLING_OCR_LANGUAGES must contain at least one language")
+
+    @property
+    def parser_key(self) -> str:
+        """Deterministic parser signature used to detect extraction setting changes."""
+        langs = "+".join(self.ocr_languages) if self.ocr else "-"
+        return f"docling:ocr={int(self.ocr)},lang={langs},table={int(self.table_structure)}"
+
+    @classmethod
+    def from_env(
+        cls,
+        *,
+        url: str | None = None,
+        ocr: bool | None = None,
+        ocr_languages: str | None = None,
+        table_structure: bool | None = None,
+        include_images: bool | None = None,
+    ) -> DoclingConfig:
+        resolved_url = (url or os.getenv("RAG_DOCLING_URL") or DEFAULT_DOCLING_URL).strip()
+        timeout = _parse_float(os.getenv("RAG_DOCLING_TIMEOUT"), DEFAULT_DOCLING_TIMEOUT, "RAG_DOCLING_TIMEOUT")
+        resolved_ocr = (
+            ocr if ocr is not None else _parse_bool(os.getenv("RAG_DOCLING_OCR"), False, "RAG_DOCLING_OCR")
+        )
+        resolved_langs = _parse_languages(
+            ocr_languages if ocr_languages is not None else os.getenv("RAG_DOCLING_OCR_LANGUAGES"),
+            DEFAULT_DOCLING_OCR_LANGUAGES,
+        )
+        resolved_table = (
+            table_structure
+            if table_structure is not None
+            else _parse_bool(os.getenv("RAG_DOCLING_TABLE_STRUCTURE"), True, "RAG_DOCLING_TABLE_STRUCTURE")
+        )
+        resolved_images = (
+            include_images
+            if include_images is not None
+            else _parse_bool(os.getenv("RAG_DOCLING_INCLUDE_IMAGES"), False, "RAG_DOCLING_INCLUDE_IMAGES")
+        )
+        return cls(
+            url=resolved_url,
+            timeout=timeout,
+            ocr=resolved_ocr,
+            ocr_languages=resolved_langs,
+            table_structure=resolved_table,
+            include_images=resolved_images,
         )

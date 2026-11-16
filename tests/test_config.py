@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from rag.config import ConfigError, LLMConfig
+from rag.config import ConfigError, DoclingConfig, LLMConfig
 
 
 def test_llm_config_explicit_env_and_secret_redaction(monkeypatch):
@@ -65,3 +65,41 @@ def test_llm_config_validation_errors(monkeypatch):
 
     with pytest.raises(ConfigError, match="RAG_LLM_MAX_TOKENS"):
         LLMConfig(base_url="https://example.com/v1", model="m", max_tokens=0)
+
+
+def test_docling_config_defaults_overrides_and_parser_key(monkeypatch):
+    for var in (
+        "RAG_DOCLING_URL",
+        "RAG_DOCLING_TIMEOUT",
+        "RAG_DOCLING_OCR",
+        "RAG_DOCLING_OCR_LANGUAGES",
+        "RAG_DOCLING_TABLE_STRUCTURE",
+        "RAG_DOCLING_INCLUDE_IMAGES",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    default_cfg = DoclingConfig.from_env()
+    assert default_cfg.url == "http://127.0.0.1:5001"
+    assert default_cfg.timeout == 300.0
+    assert default_cfg.ocr is False
+    assert default_cfg.ocr_languages == ("vi", "en")
+    assert default_cfg.table_structure is True
+    assert default_cfg.include_images is False
+    assert default_cfg.parser_key == "docling:ocr=0,lang=-,table=1"
+
+    monkeypatch.setenv("RAG_DOCLING_URL", "http://docling.local:5001")
+    monkeypatch.setenv("RAG_DOCLING_OCR", "true")
+    monkeypatch.setenv("RAG_DOCLING_OCR_LANGUAGES", "en, vi, en")
+    monkeypatch.setenv("RAG_DOCLING_TABLE_STRUCTURE", "false")
+    monkeypatch.setenv("RAG_DOCLING_INCLUDE_IMAGES", "true")
+    custom_cfg = DoclingConfig.from_env()
+    assert custom_cfg.url == "http://docling.local:5001"
+    assert custom_cfg.ocr is True
+    assert custom_cfg.ocr_languages == ("en", "vi")
+    assert custom_cfg.table_structure is False
+    assert custom_cfg.include_images is True
+    assert custom_cfg.parser_key == "docling:ocr=1,lang=en+vi,table=0"
+
+    with pytest.raises(ConfigError, match="RAG_DOCLING_URL"):
+        DoclingConfig(url="ftp://invalid")
+

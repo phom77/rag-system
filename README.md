@@ -2,7 +2,7 @@
 
 This repository supports product discovery and development through approved RAG changes. Read [AGENTS.md](AGENTS.md) for the shared contract and task-specific rules. See [coding agent compatibility](docs/agent-compatibility.md) to check how your client loads the instructions.
 
-## Markdown ingestion with OpenSearch chunks & embeddings
+## Multi-format ingestion with OpenSearch chunks & embeddings
 
 Requires Python 3.12 or 3.13 (some dependencies lack prebuilt wheels on Python 3.15) and Docker with Docker Compose.
 
@@ -31,9 +31,17 @@ docker compose up -d opensearch
 
 Wait until the container reports `healthy` (`docker compose ps`).
 
+4. *(Optional, needed only for PDF/Office/HTML/image ingestion)* Start `docling-serve` on `http://127.0.0.1:5001`:
+
+```bash
+docker compose up -d docling-serve
+```
+
+Plain-text files (`.md`, `.markdown`, `.txt`) are processed directly in Python without `docling-serve`.
+
 ### Usage
 
-Ingest all Markdown files (`.md`, `.markdown`) recursively from a directory, embed each chunk via `RAG_EMBEDDING_BASE_URL`, store chunks + vectors in OpenSearch (`rag_chunks`), and persist metadata/run history in SQLite (`data/rag.sqlite3`):
+Ingest supported files recursively from a directory (`.md`, `.markdown`, `.txt` locally; `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.csv`, `.html`, `.adoc`, etc. via `docling-serve`; add `--include-images` for `.png`/`.jpg`/`.tiff`/`.bmp`/`.webp`), embed each chunk via `RAG_EMBEDDING_BASE_URL`, store chunks + vectors in OpenSearch (`rag_chunks`), and persist metadata/run history in SQLite (`data/rag.sqlite3`):
 
 ```bash
 .venv/bin/rag ingest tests/fixtures/sample_corpus --db data/rag.sqlite3
@@ -52,6 +60,7 @@ Common options:
 - `--max-bytes` (default `10485760`): maximum file size in bytes (10 MiB).
 - `--opensearch-url` / `--opensearch-index`: override `OPENSEARCH_URL` / `OPENSEARCH_INDEX_NAME`.
 - `--embedding-url` / `--embedding-model` / `--embedding-batch-size`: override embedding endpoint settings.
+- `--docling-url` / `--docling-ocr` / `--docling-ocr-lang` / `--include-images`: configure `docling-serve` extraction.
 
 Inspect the current passages of an ingested file (read from OpenSearch):
 

@@ -43,6 +43,9 @@ class ChunkRecord:
     is_current: bool
     embedding_model: str | None = None
     embedding_dim: int | None = None
+    start_page: int | None = None
+    end_page: int | None = None
+    parser: str | None = None
 
 
 class ChunkStore(Protocol):
@@ -131,6 +134,9 @@ def build_base_mappings() -> dict[str, Any]:
             "end_char": {"type": "integer"},
             "start_line": {"type": "integer"},
             "end_line": {"type": "integer"},
+            "start_page": {"type": "integer"},
+            "end_page": {"type": "integer"},
+            "parser": {"type": "keyword"},
             "heading_path": {"type": "keyword"},
             "is_current": {"type": "boolean"},
             "embedding_model": {"type": "keyword"},
@@ -324,6 +330,12 @@ class OpenSearchChunkStore:
                 "is_current": True,
                 "indexed_at": now,
             }
+            if passage.start_page is not None:
+                doc_body["start_page"] = passage.start_page
+            if passage.end_page is not None:
+                doc_body["end_page"] = passage.end_page
+            if passage.parser is not None:
+                doc_body["parser"] = passage.parser
             if embeddings is not None and vector_field is not None:
                 vec = [float(v) for v in embeddings[idx]]
                 doc_body["embedding_model"] = embedding_model
@@ -499,6 +511,9 @@ class OpenSearchChunkStore:
                     is_current=bool(src["is_current"]),
                     embedding_model=src.get("embedding_model"),
                     embedding_dim=src.get("embedding_dim"),
+                    start_page=src.get("start_page"),
+                    end_page=src.get("end_page"),
+                    parser=src.get("parser"),
                 )
             )
         return records
