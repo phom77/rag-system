@@ -4,8 +4,8 @@ Implement against [rag-evaluation spec](specs/rag-evaluation/spec.md) and [desig
 
 ## 1. Benchmark workspace & fixture cleanup
 
-- [ ] 1.1 Remove unused `tests/fixtures/company_handbook/` Markdown files while keeping `tests/fixtures/sample_corpus/` untouched, and update `.gitignore` to ignore `benchmarks/papers/*.pdf` and `benchmarks/reports/*` (preserving `.gitkeep`). Verify that `.venv/bin/pytest -v` still passes without `company_handbook/`.
-- [ ] 1.2 Create `benchmarks/README.md`, `benchmarks/papers/.gitkeep`, `benchmarks/reports/.gitkeep`, `benchmarks/manifest.json` (versioned schema template), and `benchmarks/dataset.jsonl` (starter schema template), and implement manifest/dataset validation (`load_manifest`, `load_dataset`, `verify_manifest`) in `src/rag/evaluation.py`. Verify with unit tests in `tests/test_evaluation.py` covering valid loading, duplicate `query_id` rejection, invalid `answerability` rejection, and SHA-256 mismatch detection.
+- [x] 1.1 Remove unused `tests/fixtures/company_handbook/` Markdown files while keeping `tests/fixtures/sample_corpus/` untouched, and update `.gitignore` to ignore `benchmarks/papers/*.pdf` and `benchmarks/reports/*` (preserving `.gitkeep`). Verify that `.venv/bin/pytest -v` still passes without `company_handbook/`.
+- [x] 1.2 Create `benchmarks/README.md`, `benchmarks/papers/.gitkeep`, `benchmarks/reports/.gitkeep`, `benchmarks/manifest.json` (versioned schema template), and `benchmarks/dataset.jsonl` (starter schema template), and implement manifest/dataset validation (`load_manifest`, `load_dataset`, `verify_manifest`) in `src/rag/evaluation.py`. Verify with unit tests in `tests/test_evaluation.py` covering valid loading, duplicate `query_id` rejection, invalid `answerability` rejection, and SHA-256 mismatch detection.
 
 ## 2. Retrieval & Q&A metric computation
 

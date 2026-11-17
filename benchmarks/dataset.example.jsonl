@@ -1,0 +1,3 @@
+{"query_id": "q01", "query": "What is the main contribution and architecture proposed in Paper A?", "slice": "answerable", "answerability": "answerable", "relevant": [{"source_path": "paper-a.pdf", "pages": [1, 2], "grade": 2}], "reference_answer": "Concise reference summary for optional judge/human evaluation."}
+{"query_id": "q02", "query": "What accuracy or F1 score does Table 2 report on the test split?", "slice": "table", "answerability": "answerable", "relevant": [{"source_path": "paper-a.pdf", "pages": [6], "grade": 2}]}
+{"query_id": "q03", "query": "What production SLA or salary policy is defined in the benchmark papers?", "slice": "unanswerable", "answerability": "unanswerable", "relevant": []}
