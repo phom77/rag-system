@@ -9,13 +9,13 @@ Implement against [rag-evaluation spec](specs/rag-evaluation/spec.md) and [desig
 
 ## 2. Retrieval & Q&A metric computation
 
-- [ ] 2.1 Implement page-aware deduplicated retrieval scoring (`compute_recall_at_k`, `compute_ndcg_at_k`, `evaluate_retrieval`) in `src/rag/evaluation.py` using `(source_path, page_no)` relevance units and excluding zero-label queries from ranking averages. Verify with unit tests in `tests/test_evaluation.py` covering multi-chunk same-page deduplication, multi-page hits, graded relevance, and empty-label handling.
-- [ ] 2.2 Implement grounded Q&A metric aggregation (`evaluate_qa`, covering `answerable_coverage`, `incorrect_abstention_rate`, `unanswerable_abstention_rate`, `verified_citation_rate`, `expected_evidence_hit_rate`, `dependency_error_count`, and per-slice summaries) and `--retrieval-only` behavior. Verify with unit tests in `tests/test_evaluation.py` using fake store/embedder/LLM doubles.
+- [x] 2.1 Implement page-aware deduplicated retrieval scoring (`compute_recall_at_k`, `compute_ndcg_at_k`, `evaluate_retrieval`) in `src/rag/evaluation.py` using `(source_path, page_no)` relevance units and excluding zero-label queries from ranking averages. Verify with unit tests in `tests/test_evaluation.py` covering multi-chunk same-page deduplication, multi-page hits, graded relevance, and empty-label handling.
+- [x] 2.2 Implement grounded Q&A metric aggregation (`evaluate_qa`, covering `answerable_coverage`, `incorrect_abstention_rate`, `unanswerable_abstention_rate`, `verified_citation_rate`, `expected_evidence_hit_rate`, `dependency_error_count`, and per-slice summaries) and `--retrieval-only` behavior. Verify with unit tests in `tests/test_evaluation.py` using fake store/embedder/LLM doubles.
 
 ## 3. Optional LLM-as-judge & report generation
 
-- [ ] 3.1 Add `JudgeConfig` (optional `RAG_JUDGE_*` env vars with fallback to `LLMConfig`) in `src/rag/config.py` and implement `judge_answer(...)` in `src/rag/evaluation.py` with structured rubric parsing (`supported`/`partial`/`unsupported`/`contradicted`, `useful`), explicitly marking groundedness/answer quality `NOT MEASURED` when `--judge` is disabled. Verify with unit tests in `tests/test_evaluation.py` using `httpx.MockTransport` / fake judge LLM.
-- [ ] 3.2 Implement JSON and Markdown report serializers (`format_report_json`, `format_report_markdown`, `write_reports`) in `src/rag/evaluation.py` recording snapshot ID, `config_id`, model IDs, `k`, denominators, per-slice breakdowns, unmeasured metrics, and per-query traces. Verify with unit tests in `tests/test_evaluation.py`.
+- [x] 3.1 Add `JudgeConfig` (optional `RAG_JUDGE_*` env vars with fallback to `LLMConfig`) in `src/rag/config.py` and implement `judge_answer(...)` in `src/rag/evaluation.py` with structured rubric parsing (`supported`/`partial`/`unsupported`/`contradicted`, `useful`), explicitly marking groundedness/answer quality `NOT MEASURED` when `--judge` is disabled. Verify with unit tests in `tests/test_evaluation.py` using `httpx.MockTransport` / fake judge LLM.
+- [x] 3.2 Implement JSON and Markdown report serializers (`format_report_json`, `format_report_markdown`, `write_reports`) in `src/rag/evaluation.py` recording snapshot ID, `config_id`, model IDs, `k`, denominators, per-slice breakdowns, unmeasured metrics, and per-query traces. Verify with unit tests in `tests/test_evaluation.py`.
 
 ## 4. CLI (`rag eval`), documentation & verification
 

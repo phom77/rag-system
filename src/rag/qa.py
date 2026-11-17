@@ -11,7 +11,7 @@ from rag import storage
 from rag.embeddings import Embedder
 from rag.llm import ChatLLM, ChatMessage, LLMError
 from rag.opensearch_store import ChunkStore
-from rag.retrieval import DEFAULT_TOP_K, RetrievalHit, retrieve_chunks
+from rag.retrieval import DEFAULT_TOP_K, RetrievalHit, RetrievalResult, retrieve_chunks
 
 _SYSTEM_PROMPT = """You are a grounded question-answering assistant.
 Rules you MUST follow:
@@ -114,28 +114,8 @@ def _parse_json_payload(raw_content: str) -> dict[str, object]:
     return parsed
 
 
-def answer_question(
-    question: str,
-    db_path: Path,
-    *,
-    chunk_store: ChunkStore,
-    embedder: Embedder,
-    llm: ChatLLM,
-    root_path: Path | None = None,
-    k: int = DEFAULT_TOP_K,
-    min_score: float | None = None,
-) -> QAResult:
-    """Retrieve scoped chunks, query ``llm``, and verify citations strictly."""
-    retrieval = retrieve_chunks(
-        question,
-        db_path,
-        chunk_store=chunk_store,
-        embedder=embedder,
-        root_path=root_path,
-        k=k,
-        min_score=min_score,
-    )
-
+def answer_from_retrieval(retrieval: RetrievalResult, llm: ChatLLM) -> QAResult:
+    """Generate and verify a grounded answer from pre-retrieved candidates."""
     if not retrieval.hits:
         return QAResult(
             status="no_answer",
@@ -239,3 +219,27 @@ def answer_question(
         llm_model=llm.model,
         retrieved_count=len(retrieval.hits),
     )
+
+
+def answer_question(
+    question: str,
+    db_path: Path,
+    *,
+    chunk_store: ChunkStore,
+    embedder: Embedder,
+    llm: ChatLLM,
+    root_path: Path | None = None,
+    k: int = DEFAULT_TOP_K,
+    min_score: float | None = None,
+) -> QAResult:
+    """Retrieve scoped chunks, query ``llm``, and verify citations strictly."""
+    retrieval = retrieve_chunks(
+        question,
+        db_path,
+        chunk_store=chunk_store,
+        embedder=embedder,
+        root_path=root_path,
+        k=k,
+        min_score=min_score,
+    )
+    return answer_from_retrieval(retrieval, llm)
