@@ -1,4 +1,4 @@
-"""Command-line interface: ``rag ingest``, ``rag show``, ``rag search``, ``rag ask``, ``rag chat``."""
+"""Command-line interface: ``rag ingest``, ``rag show``, ``rag search``, ``rag ask``, ``rag chat``, ``rag eval``."""
 
 from __future__ import annotations
 
@@ -8,8 +8,16 @@ from pathlib import Path
 
 from rag import storage
 from rag.chunking import DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE, ChunkConfig
-from rag.config import ConfigError, DoclingConfig, EmbeddingConfig, LLMConfig, OpenSearchConfig, load_env
+from rag.config import ConfigError, DoclingConfig, EmbeddingConfig, JudgeConfig, LLMConfig, OpenSearchConfig, load_env
 from rag.embeddings import EmbeddingError, OpenAICompatibleEmbedder
+from rag.evaluation import (
+    BenchmarkError,
+    evaluate_benchmark,
+    load_dataset,
+    load_manifest,
+    verify_manifest,
+    write_reports,
+)
 from rag.ingest import ingest_directory
 from rag.llm import LLMError, OpenAICompatibleLLM
 from rag.normalize import DEFAULT_MAX_BYTES
@@ -175,6 +183,36 @@ def build_parser() -> argparse.ArgumentParser:
 
     chat = sub.add_parser("chat", help="start an interactive terminal Q&A session")
     _add_qa_args(chat)
+
+    ev = sub.add_parser("eval", help="evaluate retrieval and grounded Q&A against a benchmark dataset")
+    ev.add_argument(
+        "--dataset",
+        type=Path,
+        default=Path("benchmarks/dataset.jsonl"),
+        help="Path to benchmark JSONL dataset (default: benchmarks/dataset.jsonl)",
+    )
+    ev.add_argument("--manifest", type=Path, default=None, help="Path to manifest.json snapshot metadata")
+    ev.add_argument("--papers-dir", type=Path, default=None, help="Directory of papers to verify against manifest")
+    ev.add_argument(
+        "--verify-manifest",
+        action="store_true",
+        help="Verify local paper files and SHA-256 checksums against manifest.json before running",
+    )
+    ev.add_argument(
+        "--retrieval-only",
+        action="store_true",
+        help="Measure Recall@k and nDCG@k only without calling the generation LLM",
+    )
+    ev.add_argument(
+        "--judge",
+        action="store_true",
+        help="Enable optional LLM-as-judge scoring for groundedness and usefulness",
+    )
+    ev.add_argument("--judge-url", default=None, help="Override RAG_JUDGE_BASE_URL for --judge")
+    ev.add_argument("--judge-model", default=None, help="Override RAG_JUDGE_MODEL for --judge")
+    ev.add_argument("--out-json", type=Path, default=None, help="Write structured JSON evaluation report")
+    ev.add_argument("--out-md", type=Path, default=None, help="Write human-readable Markdown evaluation report")
+    _add_qa_args(ev)
     return parser
 
 
@@ -443,6 +481,106 @@ def _cmd_ask_or_chat(args: argparse.Namespace, *, force_interactive: bool) -> in
         llm.close()
 
 
+def _fmt_eval_val(value: float | None) -> str:
+    return "NOT MEASURED" if value is None else f"{value:.4f}"
+
+
+def _cmd_eval(args: argparse.Namespace) -> int:
+    queries = load_dataset(args.dataset)
+    manifest = None
+    manifest_path = args.manifest
+    if manifest_path is None:
+        candidate = args.dataset.parent / "manifest.json"
+        if candidate.is_file():
+            manifest_path = candidate
+    if manifest_path is not None:
+        manifest = load_manifest(manifest_path)
+    if args.verify_manifest:
+        if manifest is None:
+            raise BenchmarkError("--verify-manifest requires --manifest or a sibling manifest.json")
+        papers_dir = args.papers_dir or Path("benchmarks/papers")
+        verify_manifest(manifest, papers_dir)
+
+    chunk_store = _build_chunk_store(args)
+    emb_config = EmbeddingConfig.from_env(
+        base_url=args.embedding_url,
+        model=args.embedding_model,
+    )
+    embedder = OpenAICompatibleEmbedder(emb_config)
+    llm = None
+    judge_llm = None
+    try:
+        if not args.retrieval_only:
+            llm_config = LLMConfig.from_env(
+                base_url=args.llm_url,
+                model=args.llm_model,
+                temperature=args.temperature,
+                max_tokens=args.max_tokens,
+            )
+            llm = OpenAICompatibleLLM(llm_config)
+            if args.judge:
+                judge_config = JudgeConfig.from_env(
+                    base_url=args.judge_url,
+                    model=args.judge_model,
+                )
+                judge_llm = OpenAICompatibleLLM(judge_config.to_llm_config())
+
+        report = evaluate_benchmark(
+            queries,
+            args.db,
+            chunk_store=chunk_store,
+            embedder=embedder,
+            llm=llm,
+            judge_llm=judge_llm,
+            manifest=manifest,
+            root_path=args.root,
+            k=args.k,
+            min_score=args.min_score,
+            retrieval_only=args.retrieval_only,
+        )
+    finally:
+        embedder.close()
+        if llm is not None:
+            llm.close()
+        if judge_llm is not None:
+            judge_llm.close()
+
+    write_reports(report, out_json=args.out_json, out_md=args.out_md)
+
+    m = report.overall
+    print(f"Evaluation complete (corpus: {report.corpus_root}, k={report.k}, queries={m.total_queries})")
+    if report.snapshot_id:
+        print(f"  snapshot: {report.snapshot_id}")
+    print(
+        f"  retrieval (n={m.retrieval_denominator}): "
+        f"Recall@{report.k}={_fmt_eval_val(m.mean_recall_at_k)}  "
+        f"nDCG@{report.k}={_fmt_eval_val(m.mean_ndcg_at_k)}"
+    )
+    if report.retrieval_only:
+        print("  qa: NOT MEASURED (retrieval-only)  judge: NOT MEASURED")
+    else:
+        print(
+            f"  qa: answerable_coverage={_fmt_eval_val(m.answerable_coverage)} (n={m.answerable_denominator})  "
+            f"abstention={_fmt_eval_val(m.unanswerable_abstention_rate)} (n={m.unanswerable_denominator})  "
+            f"verified_cit={_fmt_eval_val(m.verified_citation_rate)}  "
+            f"expected_cit_hit={_fmt_eval_val(m.expected_evidence_hit_rate)}  "
+            f"errors={m.dependency_error_count}"
+        )
+        if report.judge_model:
+            print(
+                f"  judge ({report.judge_model}, n={m.judge_denominator}): "
+                f"supported={_fmt_eval_val(m.judge_supported_rate)}  "
+                f"useful={_fmt_eval_val(m.judge_useful_rate)}"
+            )
+        else:
+            print("  judge: NOT MEASURED")
+    if args.out_json is not None:
+        print(f"  wrote JSON: {args.out_json}")
+    if args.out_md is not None:
+        print(f"  wrote Markdown: {args.out_md}")
+    return EXIT_OK
+
+
 def main(argv: list[str] | None = None) -> int:
     load_env()
     args = build_parser().parse_args(argv)
@@ -455,13 +593,16 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_search(args)
         if args.command == "ask":
             return _cmd_ask_or_chat(args, force_interactive=False)
-        return _cmd_ask_or_chat(args, force_interactive=True)
+        if args.command == "chat":
+            return _cmd_ask_or_chat(args, force_interactive=True)
+        return _cmd_eval(args)
     except (
         storage.SchemaError,
         storage.CorpusResolutionError,
         ConfigError,
         QueryValidationError,
         RetrievalError,
+        BenchmarkError,
     ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE

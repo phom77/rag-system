@@ -360,3 +360,197 @@ def test_cli_multi_format_ingest_skips_unchanged_pdf_and_formats_page_citations(
     ask_out = capsys.readouterr().out
     assert ask_code == 0
     assert "manual.pdf  page 2" in ask_out
+
+
+def test_cli_eval_retrieval_only_full_qa_with_judge_and_manifest_mismatch(
+    tmp_path, db_path, monkeypatch, capsys
+):
+    import hashlib
+    import httpx
+    from rag import ingest as ingest_mod
+    from rag.docling_client import DoclingServeClient
+
+    papers_dir = tmp_path / "papers"
+    papers_dir.mkdir()
+    pdf_bytes = b"%PDF-1.4\nPaper A"
+    (papers_dir / "paper-a.pdf").write_bytes(pdf_bytes)
+    sha = hashlib.sha256(pdf_bytes).hexdigest()
+
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "snapshot_id": "papers-test-v1",
+                "papers": [{"source_path": "paper-a.pdf", "title": "Paper A", "sha256": sha}],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    dataset_path = tmp_path / "dataset.jsonl"
+    dataset_path.write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "query_id": "q1",
+                        "query": "What BLEU score was reported?",
+                        "slice": "table",
+                        "answerability": "answerable",
+                        "relevant": [{"source_path": "paper-a.pdf", "pages": [8], "grade": 2}],
+                    }
+                ),
+                json.dumps(
+                    {
+                        "query_id": "q2",
+                        "query": "What is the office Wi-Fi password?",
+                        "slice": "unanswerable",
+                        "answerability": "unanswerable",
+                        "relevant": [],
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    def docling_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "status": "success",
+                "document": {
+                    "json_content": {
+                        "texts": [
+                            {"label": "section_header", "level": 1, "text": "Results", "prov": [{"page_no": 8}]},
+                            {"label": "text", "text": "Reported BLEU score is 28.4.", "prov": [{"page_no": 8}]},
+                        ]
+                    }
+                },
+            },
+        )
+
+    class _EvalEmbedder:
+        model = "qwen3-embedding:4b-q8_0"
+        dimension = 3
+
+        def embed_texts(self, texts):
+            return [
+                [1.0, 0.1, 0.1] if "bleu" in t.lower() else [0.1, 1.0, 0.1]
+                for t in texts
+            ]
+
+        def close(self) -> None:
+            pass
+
+    store = FakeChunkStore()
+    embedder = _EvalEmbedder()
+    qa_llm = _FakeCliLLM(
+        [
+            json.dumps({"status": "answered", "answer": "28.4 BLEU.", "citations": ["C1"]}),
+            json.dumps({"status": "insufficient_evidence", "answer": "", "citations": []}),
+        ],
+        model="qa-llm:7b",
+    )
+    judge_llm = _FakeCliLLM(
+        [json.dumps({"groundedness": "supported", "useful": True, "rationale": "Grounded."})],
+        model="judge-llm:14b",
+    )
+    llm_queue = [qa_llm, judge_llm]
+
+    monkeypatch.setattr(cli, "_build_chunk_store", lambda _args: store)
+    monkeypatch.setattr(cli.EmbeddingConfig, "from_env", classmethod(lambda cls, **_kw: object()))
+    monkeypatch.setattr(cli.LLMConfig, "from_env", classmethod(lambda cls, **_kw: object()))
+    monkeypatch.setattr(
+        cli.JudgeConfig,
+        "from_env",
+        classmethod(lambda cls, **_kw: type("_J", (), {"to_llm_config": lambda self: object()})()),
+    )
+    monkeypatch.setattr(cli, "OpenAICompatibleEmbedder", lambda _cfg: embedder)
+    monkeypatch.setattr(cli, "OpenAICompatibleLLM", lambda _cfg: llm_queue.pop(0))
+    monkeypatch.setattr(
+        ingest_mod,
+        "DoclingServeClient",
+        lambda cfg: DoclingServeClient(cfg, client=httpx.Client(transport=httpx.MockTransport(docling_handler))),
+    )
+
+    assert cli.main(["ingest", str(papers_dir), "--db", str(db_path)]) == 0
+    capsys.readouterr()
+
+    # Retrieval-only evaluation
+    ret_code = cli.main(
+        [
+            "eval",
+            "--dataset",
+            str(dataset_path),
+            "--manifest",
+            str(manifest_path),
+            "--papers-dir",
+            str(papers_dir),
+            "--verify-manifest",
+            "--db",
+            str(db_path),
+            "--k",
+            "1",
+            "--retrieval-only",
+        ]
+    )
+    ret_out = capsys.readouterr().out
+    assert ret_code == 0
+    assert "Recall@1=1.0000" in ret_out
+    assert "qa: NOT MEASURED" in ret_out
+
+    # Full Q&A + Judge evaluation with report files
+    out_json = tmp_path / "reports" / "out.json"
+    out_md = tmp_path / "reports" / "out.md"
+    full_code = cli.main(
+        [
+            "eval",
+            "--dataset",
+            str(dataset_path),
+            "--manifest",
+            str(manifest_path),
+            "--papers-dir",
+            str(papers_dir),
+            "--verify-manifest",
+            "--db",
+            str(db_path),
+            "--k",
+            "1",
+            "--judge",
+            "--out-json",
+            str(out_json),
+            "--out-md",
+            str(out_md),
+        ]
+    )
+    full_out = capsys.readouterr().out
+    assert full_code == 0
+    assert "answerable_coverage=1.0000" in full_out
+    assert "abstention=1.0000" in full_out
+    assert "supported=1.0000" in full_out
+    assert out_json.is_file()
+    assert out_md.is_file()
+
+    # Manifest SHA mismatch exits 2 before retrieval
+    (papers_dir / "paper-a.pdf").write_bytes(b"%PDF-1.4\nModified")
+    bad_code = cli.main(
+        [
+            "eval",
+            "--dataset",
+            str(dataset_path),
+            "--manifest",
+            str(manifest_path),
+            "--papers-dir",
+            str(papers_dir),
+            "--verify-manifest",
+            "--db",
+            str(db_path),
+            "--retrieval-only",
+        ]
+    )
+    bad_err = capsys.readouterr().err
+    assert bad_code == 2
+    assert "SHA-256 mismatch" in bad_err

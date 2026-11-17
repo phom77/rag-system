@@ -19,8 +19,16 @@ Implement against [rag-evaluation spec](specs/rag-evaluation/spec.md) and [desig
 
 ## 4. CLI (`rag eval`), documentation & verification
 
-- [ ] 4.1 Wire `rag eval` (`--dataset`, `--manifest`, `--papers-dir`, `--verify-manifest`, `--db`, `--root`, `--k`, `--min-score`, `--retrieval-only`, `--judge`, `--judge-model`, `--out-json`, `--out-md`, plus OpenSearch/Embedding/LLM flags) in `src/rag/cli.py`. Verify with CLI tests in `tests/test_cli.py` covering retrieval-only evaluation, full Q&A + judge evaluation, manifest mismatch error exit, and report file outputs.
-- [ ] 4.2 Update `README.md` with benchmark and `rag eval` usage instructions, then run `.venv/bin/pytest -v`, `RAG_RUN_OPENSEARCH_IT=1 .venv/bin/pytest -v`, and `openspec validate rag-evaluation-harness --strict`.
+- [x] 4.1 Wire `rag eval` (`--dataset`, `--manifest`, `--papers-dir`, `--verify-manifest`, `--db`, `--root`, `--k`, `--min-score`, `--retrieval-only`, `--judge`, `--judge-model`, `--out-json`, `--out-md`, plus OpenSearch/Embedding/LLM flags) in `src/rag/cli.py`. Verify with CLI tests in `tests/test_cli.py` covering retrieval-only evaluation, full Q&A + judge evaluation, manifest mismatch error exit, and report file outputs.
+- [x] 4.2 Update `README.md` with benchmark and `rag eval` usage instructions, then run `.venv/bin/pytest -v`, `RAG_RUN_OPENSEARCH_IT=1 .venv/bin/pytest -v`, and `openspec validate rag-evaluation-harness --strict`.
+
+### Verification results (2026-11-17)
+
+- `.venv/bin/pytest -v`: `89 passed, 1 skipped in 0.81s` (`PASS`).
+- `RAG_RUN_OPENSEARCH_IT=1 .venv/bin/pytest -v`: `90 passed in 5.63s` (`PASS`, including live Docker OpenSearch `3.8.0` integration test).
+- `.venv/bin/rag --help`: prints `{ingest,show,search,ask,chat,eval}` (`PASS`).
+- `openspec validate rag-evaluation-harness --strict`: `Change 'rag-evaluation-harness' is valid` (`PASS`).
+- **Not yet run:** Live benchmark run against user-supplied research paper PDFs in `benchmarks/papers/` (awaiting the user adding PDFs, manifest entries, and labeled queries, with `docling-serve` and Kaggle running).
 
 ## Workflow follow-up
 
