@@ -9,8 +9,8 @@ Implement against [backend-api spec](specs/backend-api/spec.md) and [design](des
 
 ## 2. FastAPI app: health, corpora, documents & ingestion endpoints
 
-- [ ] 2.1 Implement FastAPI app factory (`create_app`) with CORS middleware, exception mapping (`400`/`404`/`503`), `GET /api/v1/health`, `GET /api/v1/corpora`, `GET /api/v1/documents`, `GET /api/v1/documents/{doc_id}/chunks`, and `DELETE /api/v1/documents/{doc_id}` in `src/rag/api.py`. Verify with FastAPI `TestClient` tests in `tests/test_api.py`.
-- [ ] 2.2 Implement `POST /api/v1/ingest/directory` and `POST /api/v1/ingest/upload` (filename sanitization, `max_bytes` streaming enforcement, managed upload directory, clean disk removal on delete of managed uploads) in `src/rag/api.py`. Verify with `TestClient` tests in `tests/test_api.py` covering valid upload, path-traversal filename sanitization, oversized rejection, and unsupported extension handling.
+- [x] 2.1 Implement FastAPI app factory (`create_app`) with CORS middleware, exception mapping (`400`/`404`/`503`), `GET /api/v1/health`, `GET /api/v1/corpora`, `GET /api/v1/documents`, `GET /api/v1/documents/{doc_id}/chunks`, and `DELETE /api/v1/documents/{doc_id}` in `src/rag/api.py`. Verify with FastAPI `TestClient` tests in `tests/test_api.py`.
+- [x] 2.2 Implement `POST /api/v1/ingest/directory` and `POST /api/v1/ingest/upload` (filename sanitization, `max_bytes` streaming enforcement, managed upload directory, clean disk removal on delete of managed uploads) in `src/rag/api.py`. Verify with `TestClient` tests in `tests/test_api.py` covering valid upload, path-traversal filename sanitization, oversized rejection, and unsupported extension handling.
 
 ## 3. Search, Q&A, evaluation endpoints & `rag serve` CLI
 
