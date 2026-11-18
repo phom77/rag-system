@@ -86,6 +86,17 @@ class CorpusRecord:
 
 
 @dataclass(frozen=True)
+class CorpusSummary:
+    """Corpus listing summary including active document count and embedding models."""
+
+    corpus_id: str
+    root_path: str
+    created_at: str
+    active_documents: int
+    embedding_models: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class DocumentState:
     doc_id: str
     status: str
@@ -94,6 +105,23 @@ class DocumentState:
     current_embedding_model: str | None
     source_sha256: str | None = None
     parser: str | None = None
+
+
+@dataclass(frozen=True)
+class DocumentRecord:
+    """Detailed document listing row joined with corpus root path."""
+
+    doc_id: str
+    corpus_id: str
+    root_path: str
+    source_path: str
+    status: str
+    current_revision_id: str | None
+    current_config_id: str | None
+    current_embedding_model: str | None
+    source_sha256: str | None
+    parser: str | None
+    updated_at: str
 
 
 def utc_now() -> str:
@@ -235,6 +263,104 @@ def corpus_embedding_models(conn: sqlite3.Connection, corpus_id: str) -> list[st
         (corpus_id,),
     ).fetchall()
     return [row["current_embedding_model"] for row in rows]
+
+
+def resolve_corpus_by_id(conn: sqlite3.Connection, corpus_id: str) -> CorpusRecord:
+    """Resolve a registered corpus by ``corpus_id``."""
+    row = conn.execute(
+        "SELECT corpus_id, root_path, created_at FROM corpora WHERE corpus_id = ?",
+        (corpus_id,),
+    ).fetchone()
+    if row is None:
+        raise CorpusResolutionError(f"corpus not found: {corpus_id}")
+    return CorpusRecord(
+        corpus_id=str(row["corpus_id"]),
+        root_path=str(row["root_path"]),
+        created_at=str(row["created_at"]),
+    )
+
+
+def list_corpora(conn: sqlite3.Connection) -> list[CorpusSummary]:
+    """List registered corpora with active document counts and embedding models."""
+    rows = conn.execute(
+        """
+        SELECT c.corpus_id, c.root_path, c.created_at,
+               COUNT(CASE WHEN d.status = 'active' THEN 1 END) AS active_documents
+        FROM corpora AS c
+        LEFT JOIN documents AS d ON d.corpus_id = c.corpus_id
+        GROUP BY c.corpus_id, c.root_path, c.created_at
+        ORDER BY c.root_path
+        """
+    ).fetchall()
+    summaries: list[CorpusSummary] = []
+    for row in rows:
+        cid = str(row["corpus_id"])
+        models = tuple(m for m in corpus_embedding_models(conn, cid) if m is not None)
+        summaries.append(
+            CorpusSummary(
+                corpus_id=cid,
+                root_path=str(row["root_path"]),
+                created_at=str(row["created_at"]),
+                active_documents=int(row["active_documents"]),
+                embedding_models=models,
+            )
+        )
+    return summaries
+
+
+def list_documents(
+    conn: sqlite3.Connection,
+    *,
+    corpus_id: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[int, list[DocumentRecord]]:
+    """Return ``(total_active, page_records)`` sorted deterministically by ``source_path``."""
+    if limit < 1:
+        raise ValueError("limit must be >= 1")
+    if offset < 0:
+        raise ValueError("offset must be >= 0")
+
+    where = "WHERE d.status = 'active'"
+    params: list[object] = []
+    if corpus_id is not None:
+        where += " AND d.corpus_id = ?"
+        params.append(corpus_id)
+
+    total = int(
+        conn.execute(f"SELECT COUNT(*) FROM documents AS d {where}", params).fetchone()[0]
+    )
+    rows = conn.execute(
+        f"""
+        SELECT d.doc_id, d.corpus_id, c.root_path, d.source_path, d.status,
+               d.current_revision_id, d.current_config_id, d.current_embedding_model,
+               d.source_sha256, d.parser, d.updated_at
+        FROM documents AS d
+        JOIN corpora AS c ON c.corpus_id = d.corpus_id
+        {where}
+        ORDER BY d.source_path ASC, c.root_path ASC
+        LIMIT ? OFFSET ?
+        """,
+        (*params, limit, offset),
+    ).fetchall()
+    records = [DocumentRecord(**dict(row)) for row in rows]
+    return total, records
+
+
+def get_document_record(conn: sqlite3.Connection, doc_id: str) -> DocumentRecord | None:
+    """Return full document record joined with corpus root path, or None if absent."""
+    row = conn.execute(
+        """
+        SELECT d.doc_id, d.corpus_id, c.root_path, d.source_path, d.status,
+               d.current_revision_id, d.current_config_id, d.current_embedding_model,
+               d.source_sha256, d.parser, d.updated_at
+        FROM documents AS d
+        JOIN corpora AS c ON c.corpus_id = d.corpus_id
+        WHERE d.doc_id = ?
+        """,
+        (doc_id,),
+    ).fetchone()
+    return DocumentRecord(**dict(row)) if row else None
 
 
 def get_document(conn: sqlite3.Connection, document: str) -> DocumentState | None:

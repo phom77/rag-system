@@ -4,8 +4,8 @@ Implement against [backend-api spec](specs/backend-api/spec.md) and [design](des
 
 ## 1. Dependencies, server config & storage helpers
 
-- [ ] 1.1 Add `fastapi>=0.115,<1`, `uvicorn[standard]>=0.32,<1`, and `python-multipart>=0.0.12,<1` to `pyproject.toml`, install into `.venv`, add `ServerConfig` (`RAG_API_HOST`, `RAG_API_PORT`, `RAG_CORS_ORIGINS`, `RAG_UPLOAD_DIR`) to `src/rag/config.py`, and document variables in `.env.example`. Verify with unit tests in `tests/test_config.py`.
-- [ ] 1.2 Add `list_corpora`, `list_documents` (with `corpus_id`, pagination `limit`/`offset`, and `total` count), and `resolve_corpus_by_id` helpers in `src/rag/storage.py`. Verify with unit tests in `tests/test_storage.py`.
+- [x] 1.1 Add `fastapi>=0.115,<1`, `uvicorn[standard]>=0.32,<1`, and `python-multipart>=0.0.12,<1` to `pyproject.toml`, install into `.venv`, add `ServerConfig` (`RAG_API_HOST`, `RAG_API_PORT`, `RAG_CORS_ORIGINS`, `RAG_UPLOAD_DIR`) to `src/rag/config.py`, and document variables in `.env.example`. Verify with unit tests in `tests/test_config.py`.
+- [x] 1.2 Add `list_corpora`, `list_documents` (with `corpus_id`, pagination `limit`/`offset`, and `total` count), and `resolve_corpus_by_id` helpers in `src/rag/storage.py`. Verify with unit tests in `tests/test_storage.py`.
 
 ## 2. FastAPI app: health, corpora, documents & ingestion endpoints
 

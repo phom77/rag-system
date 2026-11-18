@@ -22,6 +22,10 @@ DEFAULT_LLM_MAX_TOKENS = 1024
 DEFAULT_DOCLING_URL = "http://127.0.0.1:5001"
 DEFAULT_DOCLING_TIMEOUT = 300.0
 DEFAULT_DOCLING_OCR_LANGUAGES = ("vi", "en")
+DEFAULT_API_HOST = "127.0.0.1"
+DEFAULT_API_PORT = 8000
+DEFAULT_CORS_ORIGINS = ("http://localhost:3000", "http://127.0.0.1:3000")
+DEFAULT_UPLOAD_DIR = Path("data/uploads")
 
 
 class ConfigError(Exception):
@@ -378,3 +382,50 @@ class JudgeConfig:
         )
         cfg.to_llm_config()
         return cfg
+
+
+@dataclass(frozen=True)
+class ServerConfig:
+    """HTTP server settings for ``rag serve``."""
+
+    host: str = DEFAULT_API_HOST
+    port: int = DEFAULT_API_PORT
+    cors_origins: tuple[str, ...] = DEFAULT_CORS_ORIGINS
+    upload_dir: Path = DEFAULT_UPLOAD_DIR
+
+    def __post_init__(self) -> None:
+        if not self.host.strip():
+            raise ConfigError("RAG_API_HOST must not be empty")
+        if not 1 <= self.port <= 65535:
+            raise ConfigError(f"RAG_API_PORT must be between 1 and 65535, got {self.port}")
+
+    @classmethod
+    def from_env(
+        cls,
+        *,
+        host: str | None = None,
+        port: int | None = None,
+        cors_origins: str | None = None,
+        upload_dir: Path | None = None,
+    ) -> ServerConfig:
+        resolved_host = (host or os.getenv("RAG_API_HOST") or DEFAULT_API_HOST).strip()
+        resolved_port = (
+            port
+            if port is not None
+            else _parse_int(os.getenv("RAG_API_PORT"), DEFAULT_API_PORT, "RAG_API_PORT", minimum=1)
+        )
+        raw_origins = cors_origins if cors_origins is not None else os.getenv("RAG_CORS_ORIGINS")
+        if raw_origins is not None and raw_origins.strip():
+            resolved_origins = tuple(
+                dict.fromkeys(item.strip() for item in raw_origins.split(",") if item.strip())
+            )
+        else:
+            resolved_origins = DEFAULT_CORS_ORIGINS
+        raw_upload = str(upload_dir) if upload_dir is not None else (os.getenv("RAG_UPLOAD_DIR") or "").strip()
+        resolved_upload = Path(raw_upload) if raw_upload else DEFAULT_UPLOAD_DIR
+        return cls(
+            host=resolved_host,
+            port=resolved_port,
+            cors_origins=resolved_origins,
+            upload_dir=resolved_upload,
+        )
