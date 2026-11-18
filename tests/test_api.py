@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from rag.api import create_app
 from rag.config import ServerConfig
 from rag.docling_client import DoclingConversionResult, ExtractedPage
-from rag.llm import ChatMessage
+from rag.llm import ChatMessage, LLMError
 
 from conftest import FakeChunkStore, FakeEmbedder
 
@@ -164,3 +164,97 @@ def test_upload_ingest_sanitizes_paths_rejects_oversized_and_cleans_on_delete(tm
     guide_doc = next(d for d in docs if d["source_path"] == "guide.md")
     assert client.delete(f"/api/v1/documents/{guide_doc['doc_id']}").status_code == 200
     assert not (upload_dir / "my_papers" / "guide.md").exists()
+
+
+def test_search_ask_and_eval_endpoints(tmp_path):
+    corpus_dir = tmp_path / "papers"
+    corpus_dir.mkdir()
+    (corpus_dir / "paper.pdf").write_bytes(b"%PDF-1.4\npaper")
+
+    class _KeywordApiEmbedder:
+        model = "qwen3-embedding:4b-q8_0"
+        dimension = 3
+
+        def embed_texts(self, texts):
+            return [
+                [1.0, 0.1, 0.1] if "bleu" in t.lower() else [0.1, 1.0, 0.1]
+                for t in texts
+            ]
+
+    class _DoclingPaperStub(_FakeDoclingClient):
+        def convert_bytes(self, filename: str, content: bytes) -> DoclingConversionResult:
+            return DoclingConversionResult(
+                pages=(ExtractedPage(page_no=8, text="# Results\n\nWMT 2014 achieved 28.4 BLEU."),),
+                full_text="# Results\n\nWMT 2014 achieved 28.4 BLEU.",
+                parser_key=self.parser_key,
+            )
+
+    llms = [
+        _FakeApiLLM([json.dumps({"status": "answered", "answer": "28.4 BLEU.", "citations": ["C1"]})]),
+        _FakeApiLLM([json.dumps({"status": "insufficient_evidence", "answer": "", "citations": []})]),
+        _FakeApiLLM([LLMError("LLM timeout")]),
+    ]
+    client, _, _ = _build_test_client(
+        tmp_path,
+        embedder=_KeywordApiEmbedder(),
+        llm_list=llms,
+        docling=_DoclingPaperStub(),
+    )
+
+    assert client.post("/api/v1/ingest/directory", json={"directory": str(corpus_dir)}).status_code == 200
+    corpus_id = client.get("/api/v1/corpora").json()[0]["corpus_id"]
+
+    # Search
+    search_resp = client.post(
+        "/api/v1/search",
+        json={"query": "BLEU score", "corpus_id": corpus_id, "k": 1},
+    )
+    assert search_resp.status_code == 200
+    hits = search_resp.json()["hits"]
+    assert len(hits) == 1
+    assert hits[0]["source_path"] == "paper.pdf"
+    assert hits[0]["start_page"] == 8
+
+    # Empty search returns 400
+    assert client.post("/api/v1/search", json={"query": "   "}).status_code == 400
+
+    # Ask: answered (200)
+    ask_ok = client.post("/api/v1/ask", json={"question": "What BLEU score?", "corpus_id": corpus_id, "k": 1})
+    assert ask_ok.status_code == 200
+    ok_data = ask_ok.json()
+    assert ok_data["status"] == "answered"
+    assert ok_data["citations"][0]["start_page"] == 8
+    assert "28.4 BLEU" in ok_data["citations"][0]["text"]
+
+    # Ask: no_answer (200)
+    ask_no = client.post("/api/v1/ask", json={"question": "Salary policy?", "corpus_id": corpus_id, "k": 1})
+    assert ask_no.status_code == 200
+    assert ask_no.json()["status"] == "no_answer"
+
+    # Ask: LLM dependency error (503)
+    ask_err = client.post("/api/v1/ask", json={"question": "BLEU?", "corpus_id": corpus_id, "k": 1})
+    assert ask_err.status_code == 503
+
+    # Eval retrieval-only
+    dataset_path = tmp_path / "dataset.jsonl"
+    dataset_path.write_text(
+        json.dumps(
+            {
+                "query_id": "q1",
+                "query": "What BLEU score?",
+                "slice": "table",
+                "answerability": "answerable",
+                "relevant": [{"source_path": "paper.pdf", "pages": [8], "grade": 2}],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    eval_resp = client.post(
+        "/api/v1/eval",
+        json={"dataset_path": str(dataset_path), "corpus_id": corpus_id, "k": 1, "retrieval_only": True},
+    )
+    assert eval_resp.status_code == 200
+    eval_data = eval_resp.json()
+    assert eval_data["overall"]["mean_recall_at_k"] == 1.0
+    assert "qa_metrics" in eval_data["unmeasured_metrics"]

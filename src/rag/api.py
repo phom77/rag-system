@@ -142,6 +142,112 @@ class IngestResponse(BaseModel):
     files: list[IngestFileOutcome]
 
 
+class SearchRequest(BaseModel):
+    query: str
+    corpus_id: str | None = None
+    root: str | None = None
+    k: int = Field(default=DEFAULT_TOP_K, ge=1, le=50)
+    min_score: float | None = Field(default=None, ge=0.0)
+    embedding_model: str | None = None
+
+
+class SearchHitItem(BaseModel):
+    chunk_id: str
+    doc_id: str
+    source_path: str
+    revision_id: str
+    ordinal: int
+    text: str
+    start_char: int
+    end_char: int
+    start_line: int
+    end_line: int
+    start_page: int | None
+    end_page: int | None
+    parser: str | None
+    heading_path: list[str]
+    score: float
+
+
+class SearchResponse(BaseModel):
+    corpus_id: str
+    root_path: str
+    query: str
+    embedding_model: str
+    hits: list[SearchHitItem]
+
+
+class AskRequest(BaseModel):
+    question: str
+    corpus_id: str | None = None
+    root: str | None = None
+    k: int = Field(default=DEFAULT_TOP_K, ge=1, le=50)
+    min_score: float | None = Field(default=None, ge=0.0)
+    embedding_model: str | None = None
+    llm_model: str | None = None
+    temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+    max_tokens: int | None = Field(default=None, ge=1)
+
+
+class CitationItem(BaseModel):
+    label: str
+    chunk_id: str
+    source_path: str
+    revision_id: str
+    start_line: int
+    end_line: int
+    start_page: int | None
+    end_page: int | None
+    parser: str | None
+    heading_path: list[str]
+    score: float
+    text: str | None = None
+
+
+class AskResponse(BaseModel):
+    status: str
+    question: str
+    answer: str
+    citations: list[CitationItem]
+    corpus_id: str
+    root_path: str
+    embedding_model: str
+    llm_model: str
+    retrieved_count: int
+    reason: str | None = None
+
+
+class EvalRequest(BaseModel):
+    dataset_path: str = "benchmarks/dataset.jsonl"
+    manifest_path: str | None = None
+    papers_dir: str | None = None
+    verify_manifest: bool = False
+    corpus_id: str | None = None
+    root: str | None = None
+    k: int = Field(default=DEFAULT_TOP_K, ge=1, le=50)
+    min_score: float | None = Field(default=None, ge=0.0)
+    retrieval_only: bool = False
+    judge: bool = False
+    embedding_model: str | None = None
+    llm_model: str | None = None
+    judge_model: str | None = None
+
+
+def _resolve_target_root(db_path: Path, corpus_id: str | None, root: str | None) -> Path | None:
+    if corpus_id:
+        if not db_path.is_file():
+            raise storage.CorpusResolutionError(f"database not found: {db_path}")
+        conn = storage.connect(db_path)
+        try:
+            corpus = storage.resolve_corpus_by_id(conn, corpus_id)
+            return Path(corpus.root_path)
+        finally:
+            conn.close()
+    if root:
+        return Path(root)
+    return None
+
+
 def _default_chunk_store() -> OpenSearchChunkStore:
     cfg = OpenSearchConfig.from_env()
     client = create_client(cfg)
@@ -584,5 +690,149 @@ def create_app(
                 for r in merged_results
             ],
         )
+
+    @app.post("/api/v1/search", response_model=SearchResponse)
+    def search_endpoint(body: SearchRequest) -> SearchResponse:
+        target_root = _resolve_target_root(db_path, body.corpus_id, body.root)
+        store = store_fn()
+        with ExitStack() as stack:
+            embedder = emb_fn(body.embedding_model)
+            _close_if_supported(stack, embedder)
+            result = retrieve_chunks(
+                body.query,
+                db_path,
+                chunk_store=store,
+                embedder=embedder,
+                root_path=target_root,
+                k=body.k,
+                min_score=body.min_score,
+            )
+
+        return SearchResponse(
+            corpus_id=result.corpus.corpus_id,
+            root_path=result.corpus.root_path,
+            query=result.query,
+            embedding_model=result.embedding_model,
+            hits=[
+                SearchHitItem(
+                    chunk_id=h.chunk_id,
+                    doc_id=h.doc_id,
+                    source_path=h.source_path,
+                    revision_id=h.revision_id,
+                    ordinal=h.ordinal,
+                    text=h.text,
+                    start_char=h.start_char,
+                    end_char=h.end_char,
+                    start_line=h.start_line,
+                    end_line=h.end_line,
+                    start_page=h.start_page,
+                    end_page=h.end_page,
+                    parser=h.parser,
+                    heading_path=list(h.heading_path),
+                    score=h.score,
+                )
+                for h in result.hits
+            ],
+        )
+
+    @app.post("/api/v1/ask", response_model=AskResponse)
+    def ask_endpoint(body: AskRequest) -> AskResponse:
+        target_root = _resolve_target_root(db_path, body.corpus_id, body.root)
+        store = store_fn()
+        with ExitStack() as stack:
+            embedder = emb_fn(body.embedding_model)
+            _close_if_supported(stack, embedder)
+            llm = llm_fn(body.llm_model, body.temperature, body.max_tokens)
+            _close_if_supported(stack, llm)
+
+            # Reuse single retrieval pass so citation cards can also include excerpt text.
+            retrieval = retrieve_chunks(
+                body.question,
+                db_path,
+                chunk_store=store,
+                embedder=embedder,
+                root_path=target_root,
+                k=body.k,
+                min_score=body.min_score,
+            )
+            from rag.qa import answer_from_retrieval
+
+            qa_res = answer_from_retrieval(retrieval, llm)
+            hits_by_id = {h.chunk_id: h.text for h in retrieval.hits}
+
+        return AskResponse(
+            status=qa_res.status,
+            question=qa_res.question,
+            answer=qa_res.answer,
+            citations=[
+                CitationItem(
+                    label=c.label,
+                    chunk_id=c.chunk_id,
+                    source_path=c.source_path,
+                    revision_id=c.revision_id,
+                    start_line=c.start_line,
+                    end_line=c.end_line,
+                    start_page=c.start_page,
+                    end_page=c.end_page,
+                    parser=c.parser,
+                    heading_path=list(c.heading_path),
+                    score=c.score,
+                    text=hits_by_id.get(c.chunk_id),
+                )
+                for c in qa_res.citations
+            ],
+            corpus_id=qa_res.corpus.corpus_id,
+            root_path=qa_res.corpus.root_path,
+            embedding_model=qa_res.embedding_model,
+            llm_model=qa_res.llm_model,
+            retrieved_count=qa_res.retrieved_count,
+            reason=qa_res.reason,
+        )
+
+    @app.post("/api/v1/eval")
+    def eval_endpoint(body: EvalRequest) -> dict[str, Any]:
+        dataset_path = Path(body.dataset_path)
+        queries = load_dataset(dataset_path)
+        manifest = None
+        manifest_path = Path(body.manifest_path) if body.manifest_path else None
+        if manifest_path is None:
+            candidate = dataset_path.parent / "manifest.json"
+            if candidate.is_file():
+                manifest_path = candidate
+        if manifest_path is not None:
+            manifest = load_manifest(manifest_path)
+        if body.verify_manifest:
+            if manifest is None:
+                raise BenchmarkError("verify_manifest=True requires manifest_path or a sibling manifest.json")
+            verify_manifest(manifest, Path(body.papers_dir or "benchmarks/papers"))
+
+        target_root = _resolve_target_root(db_path, body.corpus_id, body.root)
+        store = store_fn()
+        with ExitStack() as stack:
+            embedder = emb_fn(body.embedding_model)
+            _close_if_supported(stack, embedder)
+            llm = None
+            judge_llm = None
+            if not body.retrieval_only:
+                llm = llm_fn(body.llm_model, 0.0, None)
+                _close_if_supported(stack, llm)
+                if body.judge:
+                    judge_llm = judge_fn(body.judge_model)
+                    _close_if_supported(stack, judge_llm)
+
+            report = evaluate_benchmark(
+                queries,
+                db_path,
+                chunk_store=store,
+                embedder=embedder,
+                llm=llm,
+                judge_llm=judge_llm,
+                manifest=manifest,
+                root_path=target_root,
+                k=body.k,
+                min_score=body.min_score,
+                retrieval_only=body.retrieval_only,
+            )
+        return json.loads(format_report_json(report))
 
     return app

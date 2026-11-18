@@ -101,6 +101,12 @@ Evaluate retrieval and grounded Q&A quality against a versioned scientific paper
 .venv/bin/rag eval --dataset benchmarks/dataset.jsonl --verify-manifest --db data/rag.sqlite3 --root benchmarks/papers --out-json benchmarks/reports/baseline.json --out-md benchmarks/reports/baseline.md
 ```
 
+Run the FastAPI HTTP backend (with interactive OpenAPI docs at `http://127.0.0.1:8000/docs`):
+
+```bash
+.venv/bin/rag serve --db data/rag.sqlite3
+```
+
 ### Tests
 
 Run the unit test suite (uses in-memory fakes for OpenSearch and mocked HTTP transports for embedding/LLM calls):

@@ -14,8 +14,15 @@ Implement against [backend-api spec](specs/backend-api/spec.md) and [design](des
 
 ## 3. Search, Q&A, evaluation endpoints & `rag serve` CLI
 
-- [ ] 3.1 Implement `POST /api/v1/search`, `POST /api/v1/ask`, and `POST /api/v1/eval` in `src/rag/api.py` returning typed Pydantic schemas and distinguishing `no_answer` (`200`) from validation (`400`) and dependency failures (`503`). Verify with `TestClient` tests in `tests/test_api.py`.
-- [ ] 3.2 Wire `rag serve` (`--host`, `--port`, `--db`, `--cors-origins`, `--upload-dir`) in `src/rag/cli.py`, update `README.md`, and run `.venv/bin/pytest -v`, `RAG_RUN_OPENSEARCH_IT=1 .venv/bin/pytest -v`, and `openspec validate fastapi-backend --strict`.
+- [x] 3.1 Implement `POST /api/v1/search`, `POST /api/v1/ask`, and `POST /api/v1/eval` in `src/rag/api.py` returning typed Pydantic schemas and distinguishing `no_answer` (`200`) from validation (`400`) and dependency failures (`503`). Verify with `TestClient` tests in `tests/test_api.py`.
+- [x] 3.2 Wire `rag serve` (`--host`, `--port`, `--db`, `--cors-origins`, `--upload-dir`) in `src/rag/cli.py`, update `README.md`, and run `.venv/bin/pytest -v`, `RAG_RUN_OPENSEARCH_IT=1 .venv/bin/pytest -v`, and `openspec validate fastapi-backend --strict`.
+
+### Verification results (2026-11-18)
+
+- `.venv/bin/pytest -v`: `96 passed, 1 skipped in 1.28s` (`PASS`).
+- `RAG_RUN_OPENSEARCH_IT=1 .venv/bin/pytest -v`: `97 passed in 5.75s` (`PASS`, including live Docker OpenSearch `3.8.0` integration test).
+- `.venv/bin/rag --help`: prints `{ingest,show,search,ask,chat,eval,serve}` (`PASS`).
+- `openspec validate fastapi-backend --strict`: `Change 'fastapi-backend' is valid` (`PASS`).
 
 ## Workflow follow-up
 

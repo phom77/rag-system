@@ -554,3 +554,33 @@ def test_cli_eval_retrieval_only_full_qa_with_judge_and_manifest_mismatch(
     bad_err = capsys.readouterr().err
     assert bad_code == 2
     assert "SHA-256 mismatch" in bad_err
+
+
+def test_cli_serve_invokes_uvicorn_with_server_config(tmp_path, monkeypatch):
+    import uvicorn
+
+    recorded: dict[str, object] = {}
+
+    def fake_run(app, *, host: str, port: int) -> None:
+        recorded["app"] = app
+        recorded["host"] = host
+        recorded["port"] = port
+
+    monkeypatch.setattr(uvicorn, "run", fake_run)
+    code = cli.main(
+        [
+            "serve",
+            "--db",
+            str(tmp_path / "rag.sqlite3"),
+            "--host",
+            "0.0.0.0",
+            "--port",
+            "8123",
+            "--upload-dir",
+            str(tmp_path / "uploads"),
+        ]
+    )
+    assert code == 0
+    assert recorded["host"] == "0.0.0.0"
+    assert recorded["port"] == 8123
+    assert recorded["app"] is not None
