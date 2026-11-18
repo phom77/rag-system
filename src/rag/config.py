@@ -325,3 +325,56 @@ class DoclingConfig:
             table_structure=resolved_table,
             include_images=resolved_images,
         )
+
+
+@dataclass(frozen=True)
+class JudgeConfig:
+    """Optional LLM-as-judge endpoint settings (falls back to ``LLMConfig``)."""
+
+    base_url: str
+    api_key: str = field(default="", repr=False)
+    model: str = ""
+    timeout: float = DEFAULT_LLM_TIMEOUT
+    max_tokens: int = 512
+
+    def to_llm_config(self) -> LLMConfig:
+        return LLMConfig(
+            base_url=self.base_url,
+            api_key=self.api_key,
+            model=self.model,
+            timeout=self.timeout,
+            temperature=0.0,
+            max_tokens=self.max_tokens,
+        )
+
+    @classmethod
+    def from_env(
+        cls,
+        *,
+        base_url: str | None = None,
+        model: str | None = None,
+    ) -> JudgeConfig:
+        explicit_url = (base_url or os.getenv("RAG_JUDGE_BASE_URL") or "").strip()
+        fallback_llm = (os.getenv("RAG_LLM_BASE_URL") or os.getenv("RAG_EMBEDDING_BASE_URL") or "").strip()
+        resolved_url = explicit_url or fallback_llm
+
+        explicit_key = (os.getenv("RAG_JUDGE_API_KEY") or "").strip()
+        if explicit_key:
+            resolved_key = explicit_key
+        elif not explicit_url:
+            resolved_key = (os.getenv("RAG_LLM_API_KEY") or os.getenv("RAG_EMBEDDING_API_KEY") or "").strip()
+        else:
+            resolved_key = ""
+
+        resolved_model = (model or os.getenv("RAG_JUDGE_MODEL") or os.getenv("RAG_LLM_MODEL") or "").strip()
+        timeout = _parse_float(os.getenv("RAG_JUDGE_TIMEOUT"), DEFAULT_LLM_TIMEOUT, "RAG_JUDGE_TIMEOUT")
+        max_tokens = _parse_int(os.getenv("RAG_JUDGE_MAX_TOKENS"), 512, "RAG_JUDGE_MAX_TOKENS", minimum=1)
+        cfg = cls(
+            base_url=resolved_url,
+            api_key=resolved_key,
+            model=resolved_model,
+            timeout=timeout,
+            max_tokens=max_tokens,
+        )
+        cfg.to_llm_config()
+        return cfg

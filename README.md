@@ -87,6 +87,20 @@ Ask a grounded question from the terminal (one-shot or interactive loop):
 
 Each prompt retrieves scoped current passages independently (single-turn), validates citations against the retrieved candidate set, and prints `[No answer]` if evidence is insufficient. Use `--root` to select a corpus when multiple corpora exist in SQLite, and `--llm-url` / `--llm-model` to override `.env` settings.
 
+Evaluate retrieval and grounded Q&A quality against a versioned scientific paper benchmark (`benchmarks/README.md`):
+
+```bash
+# 1. Place PDFs in benchmarks/papers/ and update benchmarks/manifest.json + benchmarks/dataset.jsonl
+# 2. Ingest papers
+.venv/bin/rag ingest benchmarks/papers --db data/rag.sqlite3
+
+# 3. Run retrieval-only benchmark
+.venv/bin/rag eval --dataset benchmarks/dataset.jsonl --verify-manifest --retrieval-only --db data/rag.sqlite3 --root benchmarks/papers
+
+# 4. Run full Q&A evaluation (add --judge to score groundedness with an LLM judge)
+.venv/bin/rag eval --dataset benchmarks/dataset.jsonl --verify-manifest --db data/rag.sqlite3 --root benchmarks/papers --out-json benchmarks/reports/baseline.json --out-md benchmarks/reports/baseline.md
+```
+
 ### Tests
 
 Run the unit test suite (uses in-memory fakes for OpenSearch and mocked HTTP transports for embedding/LLM calls):

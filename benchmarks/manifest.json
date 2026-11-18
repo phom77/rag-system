@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "snapshot_id": "papers-v1",
+  "description": "Scientific research paper PDF benchmark corpus.",
+  "usage_rights": "TBD - record source URL and license for each local PDF.",
+  "papers": []
+}

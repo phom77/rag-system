@@ -12,3 +12,8 @@ __pycache__/
 
 # Local ingestion data (may contain corpus text)
 data/
+
+# Benchmark PDFs and generated evaluation reports
+benchmarks/papers/*.pdf
+benchmarks/reports/*
+!benchmarks/reports/.gitkeep
