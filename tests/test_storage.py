@@ -305,3 +305,44 @@ def test_v2_database_migrates_to_v3_preserving_active_documents_and_persists_par
         assert doc2.parser == "docling:ocr=0,lang=-,table=1"
     finally:
         conn.close()
+
+
+def test_list_corpora_list_documents_pagination_and_resolve_by_id(
+    tmp_path, db_path, fake_store, fake_embedder
+):
+    c1 = tmp_path / "c1"
+    c2 = tmp_path / "c2"
+    c1.mkdir()
+    c2.mkdir()
+    (c1 / "a.md").write_text("# A\n\nAlpha.\n", encoding="utf-8")
+    (c1 / "b.md").write_text("# B\n\nBeta.\n", encoding="utf-8")
+    (c2 / "c.md").write_text("# C\n\nGamma.\n", encoding="utf-8")
+
+    ingest_directory(c1, db_path, chunk_store=fake_store, embedder=fake_embedder)
+    ingest_directory(c2, db_path, chunk_store=fake_store, embedder=None)
+
+    conn = storage.connect(db_path)
+    try:
+        corpora = storage.list_corpora(conn)
+        assert len(corpora) == 2
+        assert corpora[0].active_documents == 2
+        assert corpora[0].embedding_models == (fake_embedder.model,)
+        assert corpora[1].active_documents == 1
+        assert corpora[1].embedding_models == ()
+
+        resolved = storage.resolve_corpus_by_id(conn, corpora[0].corpus_id)
+        assert resolved.root_path == str(c1.resolve())
+        with pytest.raises(storage.CorpusResolutionError, match="corpus not found"):
+            storage.resolve_corpus_by_id(conn, "unknown-id")
+
+        total, page1 = storage.list_documents(conn, corpus_id=corpora[0].corpus_id, limit=1, offset=0)
+        assert total == 2
+        assert len(page1) == 1
+        assert page1[0].source_path == "a.md"
+
+        total2, page2 = storage.list_documents(conn, corpus_id=corpora[0].corpus_id, limit=1, offset=1)
+        assert total2 == 2
+        assert len(page2) == 1
+        assert page2[0].source_path == "b.md"
+    finally:
+        conn.close()

@@ -1,4 +1,4 @@
-"""Command-line interface: ``rag ingest``, ``rag show``, ``rag search``, ``rag ask``, ``rag chat``, ``rag eval``."""
+"""Command-line interface: ``rag ingest``, ``rag show``, ``rag search``, ``rag ask``, ``rag chat``, ``rag eval``, ``rag serve``."""
 
 from __future__ import annotations
 
@@ -8,7 +8,16 @@ from pathlib import Path
 
 from rag import storage
 from rag.chunking import DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE, ChunkConfig
-from rag.config import ConfigError, DoclingConfig, EmbeddingConfig, JudgeConfig, LLMConfig, OpenSearchConfig, load_env
+from rag.config import (
+    ConfigError,
+    DoclingConfig,
+    EmbeddingConfig,
+    JudgeConfig,
+    LLMConfig,
+    OpenSearchConfig,
+    ServerConfig,
+    load_env,
+)
 from rag.embeddings import EmbeddingError, OpenAICompatibleEmbedder
 from rag.evaluation import (
     BenchmarkError,
@@ -213,6 +222,22 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--out-json", type=Path, default=None, help="Write structured JSON evaluation report")
     ev.add_argument("--out-md", type=Path, default=None, help="Write human-readable Markdown evaluation report")
     _add_qa_args(ev)
+
+    serve = sub.add_parser("serve", help="run the FastAPI HTTP backend server")
+    serve.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"SQLite metadata database (default: {DEFAULT_DB})")
+    serve.add_argument("--host", default=None, help="Bind host (defaults to RAG_API_HOST or 127.0.0.1)")
+    serve.add_argument("--port", type=_positive_int, default=None, help="Bind port (defaults to RAG_API_PORT or 8000)")
+    serve.add_argument(
+        "--cors-origins",
+        default=None,
+        help="Comma-separated CORS origins (defaults to RAG_CORS_ORIGINS or http://localhost:3000)",
+    )
+    serve.add_argument(
+        "--upload-dir",
+        type=Path,
+        default=None,
+        help="Managed directory for browser file uploads (defaults to RAG_UPLOAD_DIR or data/uploads)",
+    )
     return parser
 
 
@@ -581,6 +606,22 @@ def _cmd_eval(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_serve(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from rag.api import create_app
+
+    server_cfg = ServerConfig.from_env(
+        host=args.host,
+        port=args.port,
+        cors_origins=args.cors_origins,
+        upload_dir=args.upload_dir,
+    )
+    app = create_app(db_path=args.db, server_config=server_cfg)
+    uvicorn.run(app, host=server_cfg.host, port=server_cfg.port)
+    return EXIT_OK
+
+
 def main(argv: list[str] | None = None) -> int:
     load_env()
     args = build_parser().parse_args(argv)
@@ -595,7 +636,9 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_ask_or_chat(args, force_interactive=False)
         if args.command == "chat":
             return _cmd_ask_or_chat(args, force_interactive=True)
-        return _cmd_eval(args)
+        if args.command == "eval":
+            return _cmd_eval(args)
+        return _cmd_serve(args)
     except (
         storage.SchemaError,
         storage.CorpusResolutionError,

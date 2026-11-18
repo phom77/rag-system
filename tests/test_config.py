@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from rag.config import ConfigError, DoclingConfig, LLMConfig
+from rag.config import ConfigError, DoclingConfig, LLMConfig, ServerConfig
 
 
 def test_llm_config_explicit_env_and_secret_redaction(monkeypatch):
@@ -102,4 +102,27 @@ def test_docling_config_defaults_overrides_and_parser_key(monkeypatch):
 
     with pytest.raises(ConfigError, match="RAG_DOCLING_URL"):
         DoclingConfig(url="ftp://invalid")
+
+
+def test_server_config_defaults_and_overrides(monkeypatch, tmp_path):
+    for var in ("RAG_API_HOST", "RAG_API_PORT", "RAG_CORS_ORIGINS", "RAG_UPLOAD_DIR"):
+        monkeypatch.delenv(var, raising=False)
+
+    default_cfg = ServerConfig.from_env()
+    assert default_cfg.host == "127.0.0.1"
+    assert default_cfg.port == 8000
+    assert default_cfg.cors_origins == ("http://localhost:3000", "http://127.0.0.1:3000")
+
+    monkeypatch.setenv("RAG_API_HOST", "0.0.0.0")
+    monkeypatch.setenv("RAG_API_PORT", "9000")
+    monkeypatch.setenv("RAG_CORS_ORIGINS", "https://app.example.com, http://localhost:3000")
+    monkeypatch.setenv("RAG_UPLOAD_DIR", str(tmp_path / "uploads"))
+    custom = ServerConfig.from_env()
+    assert custom.host == "0.0.0.0"
+    assert custom.port == 9000
+    assert custom.cors_origins == ("https://app.example.com", "http://localhost:3000")
+    assert custom.upload_dir == tmp_path / "uploads"
+
+    with pytest.raises(ConfigError, match="RAG_API_PORT"):
+        ServerConfig(port=70000)
 
