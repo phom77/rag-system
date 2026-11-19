@@ -101,15 +101,40 @@ Evaluate retrieval and grounded Q&A quality against a versioned scientific paper
 .venv/bin/rag eval --dataset benchmarks/dataset.jsonl --verify-manifest --db data/rag.sqlite3 --root benchmarks/papers --out-json benchmarks/reports/baseline.json --out-md benchmarks/reports/baseline.md
 ```
 
-Run the FastAPI HTTP backend (with interactive OpenAPI docs at `http://127.0.0.1:8000/docs`):
+Run the entire system in Docker Compose (`opensearch`, `docling-serve`, `backend` on `:8000`, and `frontend` on `:3000`; add `--profile tools` for OpenSearch Dashboards on `:5601`):
 
 ```bash
-.venv/bin/rag serve --db data/rag.sqlite3
+docker compose up -d --build
 ```
+
+Note: When running inside Docker, `docker-compose.yml` automatically wires `backend` to `https://opensearch:9200` and `http://docling-serve:5001`, and maps `host.docker.internal` if your `.env` embedding/LLM URLs run on the host machine. Host `./data` and `./benchmarks` are mounted into `backend`.
+
+Alternatively, run only the FastAPI backend and Next.js Web UI directly on the host (useful during local development):
+
+```bash
+# Terminal 1: FastAPI HTTP backend (OpenAPI docs at http://127.0.0.1:8000/docs)
+.venv/bin/rag serve --db data/rag.sqlite3
+
+# Terminal 2: Next.js Web UI (http://127.0.0.1:3000, requires Node 22+)
+cd frontend
+npm install
+npm run dev
+```
+
+Available workspaces in the Web UI: `/chat` (Grounded Q&A + Citation Inspector), `/knowledge` (upload, directory ingest, document inventory), `/chunks` (dedicated Chunks Explorer), `/search` (Semantic Search), and `/eval` (Benchmark Evaluation).
 
 ### Tests
 
-Run the unit test suite (uses in-memory fakes for OpenSearch and mocked HTTP transports for embedding/LLM calls):
+Run the frontend Vitest + MSW test suite, TypeScript check, and production Next.js build:
+
+```bash
+cd frontend
+npm test
+npm run typecheck
+npm run build
+```
+
+Run the Python unit test suite (uses in-memory fakes for OpenSearch and mocked HTTP transports for embedding/LLM calls):
 
 ```bash
 .venv/bin/pytest -v
