@@ -42,7 +42,6 @@ services:
   docling-serve:
     image: ghcr.io/docling-project/docling-serve-cpu:latest
     container_name: ${COMPOSE_PROJECT_NAME:-rag}-docling-serve
-    profiles: ["docling"]
     environment:
       - DOCLING_SERVE_ENABLE_UI=${DOCLING_SERVE_ENABLE_UI:-false}
     ports:
@@ -53,6 +52,56 @@ services:
       timeout: 5s
       retries: 18
       start_period: 20s
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: ${COMPOSE_PROJECT_NAME:-rag}-backend
+    depends_on:
+      opensearch:
+        condition: service_healthy
+      docling-serve:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      OPENSEARCH_URL: https://opensearch:9200
+      OPENSEARCH_USERNAME: ${OPENSEARCH_USERNAME:-admin}
+      OPENSEARCH_PASSWORD: ${OPENSEARCH_PASSWORD:?Set OPENSEARCH_PASSWORD in .env}
+      OPENSEARCH_VERIFY_SSL: ${OPENSEARCH_VERIFY_SSL:-false}
+      OPENSEARCH_INDEX_NAME: ${OPENSEARCH_INDEX_NAME:-rag_chunks}
+      RAG_DOCLING_URL: http://docling-serve:5001
+      RAG_API_HOST: 0.0.0.0
+      RAG_API_PORT: 8000
+      RAG_UPLOAD_DIR: /app/data/uploads
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:${RAG_API_PORT:-8000}:8000"
+    volumes:
+      - ./data:/app/data
+      - ./benchmarks:/app/benchmarks
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        RAG_BACKEND_URL: http://backend:8000
+    container_name: ${COMPOSE_PROJECT_NAME:-rag}-frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      RAG_BACKEND_URL: http://backend:8000
+      NODE_ENV: production
+      NEXT_TELEMETRY_DISABLED: "1"
+    ports:
+      - "127.0.0.1:${RAG_FRONTEND_PORT:-3000}:3000"
     restart: unless-stopped
 
 volumes:

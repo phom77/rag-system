@@ -17,3 +17,12 @@ data/
 benchmarks/papers/*.pdf
 benchmarks/reports/*
 !benchmarks/reports/.gitkeep
+
+# Next.js frontend
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/coverage/
+frontend/test-results/
+frontend/next-env.d.ts
+frontend/*.tsbuildinfo
