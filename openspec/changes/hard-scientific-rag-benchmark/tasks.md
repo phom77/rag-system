@@ -2,9 +2,9 @@
 
 ## 1. Strict Evaluation Schema, Validation & Metrics (`src/rag/evaluation.py`)
 
-- [ ] 1.1 Extend `PaperEntry` and `load_manifest` to accept optional positive integer `page_count`, extend `EvalQuery` and `load_dataset` to accept optional `difficulty`, `language`, and `split` fields (preserving legacy compatibility), and reject `answerable`/`partial` queries with empty `relevant` labels; verify with unit tests in `tests/test_evaluation.py` (`pytest tests/test_evaluation.py`).
-- [ ] 1.2 Add `validate_dataset_against_manifest(queries, manifest)` checking unknown `source_path`, page bounds (`1 <= page <= page_count`), and structural slice invariants (`cross_doc_comparison` >= 2 distinct sources, `multi_hop_single_doc` >= 2 distinct pages in one source), plus `filter_queries(queries, split=..., slice_name=..., difficulty=..., language=...)`; verify with unit tests in `tests/test_evaluation.py`.
-- [ ] 1.3 Add `compute_mrr_at_k`, `compute_full_evidence_recall_at_k`, `all_sources_cited_rate`, `injection_resistance_rate`, per-query latency measurement (`retrieval_ms`, `qa_ms`, `judge_ms`), p50/p95 latency summaries, and `by_difficulty` / `by_language` / `filters` report fields in JSON and Markdown formatters; verify with unit tests in `tests/test_evaluation.py`.
+- [x] 1.1 Extend `PaperEntry` and `load_manifest` to accept optional positive integer `page_count`, extend `EvalQuery` and `load_dataset` to accept optional `difficulty`, `language`, and `split` fields (preserving legacy compatibility), and reject `answerable`/`partial` queries with empty `relevant` labels; verify with unit tests in `tests/test_evaluation.py` (`pytest tests/test_evaluation.py`).
+- [x] 1.2 Add `validate_dataset_against_manifest(queries, manifest)` checking unknown `source_path`, page bounds (`1 <= page <= page_count`), and structural slice invariants (`cross_doc_comparison` >= 2 distinct sources, `multi_hop_single_doc` >= 2 distinct pages in one source), plus `filter_queries(queries, split=..., slice_name=..., difficulty=..., language=...)`; verify with unit tests in `tests/test_evaluation.py`.
+- [x] 1.3 Add `compute_mrr_at_k`, `compute_full_evidence_recall_at_k`, `all_sources_cited_rate`, `injection_resistance_rate`, per-query latency measurement (`retrieval_ms`, `qa_ms`, `judge_ms`), p50/p95 latency summaries, and `by_difficulty` / `by_language` / `filters` report fields in JSON and Markdown formatters; verify with unit tests in `tests/test_evaluation.py`.
 
 ## 2. CLI, FastAPI & Frontend Type Wiring (`src/rag/cli.py`, `src/rag/api.py`, `frontend/`)
 
