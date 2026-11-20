@@ -1,7 +1,64 @@
 {
   "schema_version": 1,
-  "snapshot_id": "papers-v1",
-  "description": "Scientific research paper PDF benchmark corpus.",
-  "usage_rights": "TBD - record source URL and license for each local PDF.",
-  "papers": []
+  "snapshot_id": "papers-7-hard-v1",
+  "description": "Seven scientific research paper PDFs (195 physical pages) spanning Text-to-SQL (BIRD, Spider 2.0, Spider 2.0-AIFunc), Prompt Engineering (Survey, HoarePrompt), and LLM Test-Driven Development (TDD2024, TDD2025).",
+  "usage_rights": "Local research paper PDFs for offline RAG evaluation only; PDF binaries remain git-ignored and are not redistributed.",
+  "papers": [
+    {
+      "source_path": "Bird.pdf",
+      "title": "Can LLM Already Serve as A Database Interface? A BIg Bench for Large-Scale Database Grounded Text-to-SQLs",
+      "sha256": "5cdc69d8a7fbd9013efa221aeb9f8f917d43b9790d02a173635455e69403e28c",
+      "page_count": 28,
+      "source_url": "https://arxiv.org/abs/2305.03111",
+      "license": "arXiv non-exclusive distribution (v3, 2023)"
+    },
+    {
+      "source_path": "HoarePrompt.pdf",
+      "title": "HoarePrompt: Structural Reasoning About Program Correctness in Natural Language",
+      "sha256": "01c8abc2905e3874168baac715bc9c2bf45eaf32ba64283b49bdf9ac8099b1c1",
+      "page_count": 43,
+      "source_url": "https://arxiv.org/abs/2503.19599",
+      "license": "arXiv non-exclusive distribution (v2, 2025)"
+    },
+    {
+      "source_path": "Spider2.0.pdf",
+      "title": "Spider 2.0: Evaluating Language Models on Real-World Enterprise Text-to-SQL Workflows",
+      "sha256": "b27bcee967778e864809adf241acd4c250a52d59f4ff301a34b4f4f3e6be7908",
+      "page_count": 45,
+      "source_url": "https://arxiv.org/abs/2411.07763",
+      "license": "ICLR 2025 / arXiv non-exclusive distribution (v2, 2025)"
+    },
+    {
+      "source_path": "spider-AI-func.pdf",
+      "title": "Spider 2.0-AIFunc: Extending Real-World Text-to-SQL to AI-Native SQL Workflows",
+      "sha256": "ee9ae30c181819f4de6282804aab8f17d05f234af44449f6b4fdbced837f1ad5",
+      "page_count": 23,
+      "source_url": "https://arxiv.org/abs/2607.06229",
+      "license": "arXiv non-exclusive distribution (v1, 2026)"
+    },
+    {
+      "source_path": "SurveyOfPromptEngineering.pdf",
+      "title": "A Systematic Survey of Prompt Engineering in Large Language Models: Techniques and Applications",
+      "sha256": "9333bb4e9e1f94ed0ce7a3d3af30ddf80eabbe5d087f6d1a4e8b77209bc81667",
+      "page_count": 12,
+      "source_url": "https://arxiv.org/abs/2402.07927",
+      "license": "arXiv non-exclusive distribution (v2, 2025)"
+    },
+    {
+      "source_path": "TDD2024.pdf",
+      "title": "Test-Driven Development and LLM-based Code Generation",
+      "sha256": "23cbfacb9f378d4843be046c3b06d7d063f0187f1385ca45bf2c50991d7c9500",
+      "page_count": 12,
+      "source_url": "https://doi.org/10.1145/3691620.3695527",
+      "license": "IEEE/ACM ASE 2024 - copyright held by authors, licensed to ACM (local evaluation only)"
+    },
+    {
+      "source_path": "TDD2025.pdf",
+      "title": "Tests as Prompt: A Test-Driven-Development Benchmark for LLM Code Generation",
+      "sha256": "4e182c5cf989f772416633a0f6059e9673183cfa5e1e88e19c943dfaa02a839e",
+      "page_count": 32,
+      "source_url": "https://arxiv.org/abs/2505.09027",
+      "license": "arXiv non-exclusive distribution (v1, 2025)"
+    }
+  ]
 }

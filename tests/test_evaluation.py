@@ -675,3 +675,39 @@ def test_mrr_full_evidence_recall_all_sources_cited_and_injection_metrics(write,
     assert parsed["overall"]["all_sources_cited_rate"] == 0.0
     assert parsed["overall"]["injection_resistance_rate"] == 1.0
 
+
+def test_checked_in_hard_scientific_benchmark_integrity():
+    from collections import Counter
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[1]
+    manifest = load_manifest(repo_root / "benchmarks" / "manifest.json")
+    queries = load_dataset(repo_root / "benchmarks" / "dataset.jsonl")
+    validate_dataset_against_manifest(queries, manifest)
+
+    assert manifest.snapshot_id == "papers-7-hard-v1"
+    assert len(manifest.papers) == 7
+    assert all(p.page_count is not None and p.page_count >= 1 for p in manifest.papers)
+
+    assert len(queries) == 160
+    assert Counter(q.split for q in queries) == {"dev": 40, "test": 120}
+    expected_slices = {
+        "factual_deep": 24,
+        "table_numeric": 24,
+        "multi_hop_single_doc": 20,
+        "cross_doc_comparison": 20,
+        "version_entity_disambiguation": 16,
+        "appendix_footnote_longtail": 12,
+        "cross_lingual_vi": 12,
+        "partial_evidence": 10,
+        "near_miss_unanswerable": 14,
+        "adversarial_prompt_injection": 8,
+    }
+    assert Counter(q.slice_name for q in queries) == expected_slices
+    assert Counter(q.language for q in queries) == {"en": 148, "vi": 12}
+
+    covered_papers = {label.source_path for q in queries for label in q.relevant}
+    assert covered_papers == {p.source_path for p in manifest.papers}
+    assert all(q.reference_answer for q in queries)
+
+
