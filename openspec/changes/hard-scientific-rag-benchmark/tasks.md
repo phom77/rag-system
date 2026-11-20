@@ -8,8 +8,8 @@
 
 ## 2. CLI, FastAPI & Frontend Type Wiring (`src/rag/cli.py`, `src/rag/api.py`, `frontend/`)
 
-- [ ] 2.1 Wire `validate_dataset_against_manifest` and optional `--split`, `--slice`, `--difficulty`, and `--language` flags into `rag eval` (`src/rag/cli.py`), updating terminal summary output to display `MRR@k`, `FullRecall@k`, `AllSrcCit`, and active filters; verify with unit tests in `tests/test_cli.py` (`pytest tests/test_cli.py`).
-- [ ] 2.2 Wire `validate_dataset_against_manifest` and optional `split`, `slice`, `difficulty`, and `language` fields into `POST /api/v1/eval` (`src/rag/api.py`), and add additive optional TypeScript fields in `frontend/lib/api/types.ts`; verify with `pytest tests/test_api.py` and `cd frontend && npm test && npm run typecheck`.
+- [x] 2.1 Wire `validate_dataset_against_manifest` and optional `--split`, `--slice`, `--difficulty`, and `--language` flags into `rag eval` (`src/rag/cli.py`), updating terminal summary output to display `MRR@k`, `FullRecall@k`, `AllSrcCit`, and active filters; verify with unit tests in `tests/test_cli.py` (`pytest tests/test_cli.py`).
+- [x] 2.2 Wire `validate_dataset_against_manifest` and optional `split`, `slice`, `difficulty`, and `language` fields into `POST /api/v1/eval` (`src/rag/api.py`), and add additive optional TypeScript fields in `frontend/lib/api/types.ts`; verify with `pytest tests/test_api.py` and `cd frontend && npm test && npm run typecheck`.
 
 ## 3. Seven-Paper Manifest & 160-Query Hard Scientific Benchmark (`benchmarks/`)
 

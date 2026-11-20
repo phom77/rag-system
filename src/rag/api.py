@@ -32,9 +32,11 @@ from rag.embeddings import Embedder, EmbeddingError, OpenAICompatibleEmbedder
 from rag.evaluation import (
     BenchmarkError,
     evaluate_benchmark,
+    filter_queries,
     format_report_json,
     load_dataset,
     load_manifest,
+    validate_dataset_against_manifest,
     verify_manifest,
 )
 from rag.ingest import OUTCOMES, FileResult, ingest_directory
@@ -231,6 +233,10 @@ class EvalRequest(BaseModel):
     embedding_model: str | None = None
     llm_model: str | None = None
     judge_model: str | None = None
+    split: str | None = None
+    slice: str | None = None
+    difficulty: str | None = None
+    language: str | None = None
 
 
 def _resolve_target_root(db_path: Path, corpus_id: str | None, root: str | None) -> Path | None:
@@ -805,6 +811,26 @@ def create_app(
             if manifest is None:
                 raise BenchmarkError("verify_manifest=True requires manifest_path or a sibling manifest.json")
             verify_manifest(manifest, Path(body.papers_dir or "benchmarks/papers"))
+        if manifest is not None:
+            validate_dataset_against_manifest(queries, manifest)
+
+        active_filters: dict[str, str] = {}
+        if body.split and body.split != "all":
+            active_filters["split"] = body.split
+        if body.slice:
+            active_filters["slice"] = body.slice
+        if body.difficulty:
+            active_filters["difficulty"] = body.difficulty
+        if body.language:
+            active_filters["language"] = body.language
+        if active_filters or body.split == "all":
+            queries = filter_queries(
+                queries,
+                split=body.split,
+                slice_name=body.slice,
+                difficulty=body.difficulty,
+                language=body.language,
+            )
 
         target_root = _resolve_target_root(db_path, body.corpus_id, body.root)
         store = store_fn()
@@ -832,6 +858,7 @@ def create_app(
                 k=body.k,
                 min_score=body.min_score,
                 retrieval_only=body.retrieval_only,
+                filters=active_filters,
             )
         return json.loads(format_report_json(report))
 

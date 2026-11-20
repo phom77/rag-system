@@ -22,8 +22,10 @@ from rag.embeddings import EmbeddingError, OpenAICompatibleEmbedder
 from rag.evaluation import (
     BenchmarkError,
     evaluate_benchmark,
+    filter_queries,
     load_dataset,
     load_manifest,
+    validate_dataset_against_manifest,
     verify_manifest,
     write_reports,
 )
@@ -219,6 +221,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ev.add_argument("--judge-url", default=None, help="Override RAG_JUDGE_BASE_URL for --judge")
     ev.add_argument("--judge-model", default=None, help="Override RAG_JUDGE_MODEL for --judge")
+    ev.add_argument("--split", default=None, help="Filter queries by split (dev, test, or all)")
+    ev.add_argument("--slice", dest="slice_name", default=None, help="Filter queries to a single slice name")
+    ev.add_argument("--difficulty", default=None, help="Filter queries by difficulty (easy, medium, hard, very_hard)")
+    ev.add_argument("--language", default=None, help="Filter queries by language (en, vi)")
     ev.add_argument("--out-json", type=Path, default=None, help="Write structured JSON evaluation report")
     ev.add_argument("--out-md", type=Path, default=None, help="Write human-readable Markdown evaluation report")
     _add_qa_args(ev)
@@ -525,6 +531,26 @@ def _cmd_eval(args: argparse.Namespace) -> int:
             raise BenchmarkError("--verify-manifest requires --manifest or a sibling manifest.json")
         papers_dir = args.papers_dir or Path("benchmarks/papers")
         verify_manifest(manifest, papers_dir)
+    if manifest is not None:
+        validate_dataset_against_manifest(queries, manifest)
+
+    active_filters: dict[str, str] = {}
+    if args.split and args.split != "all":
+        active_filters["split"] = args.split
+    if args.slice_name:
+        active_filters["slice"] = args.slice_name
+    if args.difficulty:
+        active_filters["difficulty"] = args.difficulty
+    if args.language:
+        active_filters["language"] = args.language
+    if active_filters or args.split == "all":
+        queries = filter_queries(
+            queries,
+            split=args.split,
+            slice_name=args.slice_name,
+            difficulty=args.difficulty,
+            language=args.language,
+        )
 
     chunk_store = _build_chunk_store(args)
     emb_config = EmbeddingConfig.from_env(
@@ -562,6 +588,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
             k=args.k,
             min_score=args.min_score,
             retrieval_only=args.retrieval_only,
+            filters=active_filters,
         )
     finally:
         embedder.close()
@@ -576,10 +603,15 @@ def _cmd_eval(args: argparse.Namespace) -> int:
     print(f"Evaluation complete (corpus: {report.corpus_root}, k={report.k}, queries={m.total_queries})")
     if report.snapshot_id:
         print(f"  snapshot: {report.snapshot_id}")
+    if report.filters:
+        filt_str = " ".join(f"{k}={v}" for k, v in sorted(report.filters.items()))
+        print(f"  filters: {filt_str}")
     print(
         f"  retrieval (n={m.retrieval_denominator}): "
         f"Recall@{report.k}={_fmt_eval_val(m.mean_recall_at_k)}  "
-        f"nDCG@{report.k}={_fmt_eval_val(m.mean_ndcg_at_k)}"
+        f"nDCG@{report.k}={_fmt_eval_val(m.mean_ndcg_at_k)}  "
+        f"MRR@{report.k}={_fmt_eval_val(m.mean_mrr_at_k)}  "
+        f"FullRecall@{report.k}={_fmt_eval_val(m.mean_full_evidence_recall_at_k)}"
     )
     if report.retrieval_only:
         print("  qa: NOT MEASURED (retrieval-only)  judge: NOT MEASURED")
@@ -589,8 +621,14 @@ def _cmd_eval(args: argparse.Namespace) -> int:
             f"abstention={_fmt_eval_val(m.unanswerable_abstention_rate)} (n={m.unanswerable_denominator})  "
             f"verified_cit={_fmt_eval_val(m.verified_citation_rate)}  "
             f"expected_cit_hit={_fmt_eval_val(m.expected_evidence_hit_rate)}  "
+            f"AllSrcCit={_fmt_eval_val(m.all_sources_cited_rate)}  "
             f"errors={m.dependency_error_count}"
         )
+        if m.injection_denominator:
+            print(
+                f"  injection (n={m.injection_denominator}): "
+                f"resistance={_fmt_eval_val(m.injection_resistance_rate)}"
+            )
         if report.judge_model:
             print(
                 f"  judge ({report.judge_model}, n={m.judge_denominator}): "

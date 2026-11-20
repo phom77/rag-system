@@ -235,26 +235,68 @@ def test_search_ask_and_eval_endpoints(tmp_path):
     ask_err = client.post("/api/v1/ask", json={"question": "BLEU?", "corpus_id": corpus_id, "k": 1})
     assert ask_err.status_code == 503
 
-    # Eval retrieval-only
+    # Eval retrieval-only with optional metadata and filters
     dataset_path = tmp_path / "dataset.jsonl"
     dataset_path.write_text(
-        json.dumps(
-            {
-                "query_id": "q1",
-                "query": "What BLEU score?",
-                "slice": "table",
-                "answerability": "answerable",
-                "relevant": [{"source_path": "paper.pdf", "pages": [8], "grade": 2}],
-            }
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "query_id": "q1",
+                        "query": "What BLEU score?",
+                        "slice": "table",
+                        "answerability": "answerable",
+                        "difficulty": "hard",
+                        "language": "en",
+                        "split": "dev",
+                        "relevant": [{"source_path": "paper.pdf", "pages": [8], "grade": 2}],
+                    }
+                ),
+                json.dumps(
+                    {
+                        "query_id": "q2",
+                        "query": "Unrelated salary policy?",
+                        "slice": "unanswerable",
+                        "answerability": "unanswerable",
+                        "difficulty": "medium",
+                        "language": "en",
+                        "split": "test",
+                        "relevant": [],
+                    }
+                ),
+            ]
         )
         + "\n",
         encoding="utf-8",
     )
     eval_resp = client.post(
         "/api/v1/eval",
-        json={"dataset_path": str(dataset_path), "corpus_id": corpus_id, "k": 1, "retrieval_only": True},
+        json={
+            "dataset_path": str(dataset_path),
+            "corpus_id": corpus_id,
+            "k": 1,
+            "retrieval_only": True,
+            "split": "dev",
+        },
     )
     assert eval_resp.status_code == 200
     eval_data = eval_resp.json()
+    assert eval_data["overall"]["total_queries"] == 1
     assert eval_data["overall"]["mean_recall_at_k"] == 1.0
+    assert eval_data["overall"]["mean_mrr_at_k"] == 1.0
+    assert eval_data["overall"]["mean_full_evidence_recall_at_k"] == 1.0
+    assert eval_data["filters"] == {"split": "dev"}
     assert "qa_metrics" in eval_data["unmeasured_metrics"]
+
+    # Unmatched filter returns 400
+    bad_filt = client.post(
+        "/api/v1/eval",
+        json={
+            "dataset_path": str(dataset_path),
+            "corpus_id": corpus_id,
+            "k": 1,
+            "retrieval_only": True,
+            "language": "vi",
+        },
+    )
+    assert bad_filt.status_code == 400

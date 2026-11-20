@@ -531,8 +531,52 @@ def test_cli_eval_retrieval_only_full_qa_with_judge_and_manifest_mismatch(
     assert "answerable_coverage=1.0000" in full_out
     assert "abstention=1.0000" in full_out
     assert "supported=1.0000" in full_out
+    assert "MRR@1=1.0000" in full_out
+    assert "FullRecall@1=1.0000" in full_out
+    assert "AllSrcCit=1.0000" in full_out
     assert out_json.is_file()
     assert out_md.is_file()
+
+    # Slice filter restricts queries and prints active filters
+    filt_code = cli.main(
+        [
+            "eval",
+            "--dataset",
+            str(dataset_path),
+            "--manifest",
+            str(manifest_path),
+            "--db",
+            str(db_path),
+            "--k",
+            "1",
+            "--slice",
+            "table",
+            "--retrieval-only",
+        ]
+    )
+    filt_out = capsys.readouterr().out
+    assert filt_code == 0
+    assert "queries=1" in filt_out
+    assert "filters: slice=table" in filt_out
+
+    # Empty filter match exits 2
+    empty_code = cli.main(
+        [
+            "eval",
+            "--dataset",
+            str(dataset_path),
+            "--manifest",
+            str(manifest_path),
+            "--db",
+            str(db_path),
+            "--split",
+            "dev",
+            "--retrieval-only",
+        ]
+    )
+    empty_err = capsys.readouterr().err
+    assert empty_code == 2
+    assert "no queries matched" in empty_err
 
     # Manifest SHA mismatch exits 2 before retrieval
     (papers_dir / "paper-a.pdf").write_bytes(b"%PDF-1.4\nModified")
