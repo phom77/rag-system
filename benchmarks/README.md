@@ -46,11 +46,11 @@ The 7 papers intentionally form **three overlapping topic clusters** to maximize
 ## Workflow
 
 1. Place the 7 PDFs in `benchmarks/papers/` (verify hashes with `sha256sum benchmarks/papers/*.pdf`).
-2. Start Docker OpenSearch and Docling Serve, then ingest the benchmark corpus:
+2. Start Docker OpenSearch and Docling Serve, then ingest the benchmark corpus (use `--max-bytes 20971520` because `Bird.pdf` is ~11.5 MiB, above the default 10 MiB limit):
 
 ```bash
 docker compose up -d opensearch docling-serve
-.venv/bin/rag ingest benchmarks/papers --db data/rag.sqlite3
+.venv/bin/rag ingest benchmarks/papers --db data/rag.sqlite3 --max-bytes 20971520
 ```
 
 3. Run a fast **retrieval-only** baseline across all 160 queries (0 LLM calls, verifies manifest SHA-256 and dataset integrity):
