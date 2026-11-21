@@ -21,7 +21,7 @@
 ## 4. End-to-End Verification & Baseline Measurement
 
 - [x] 4.1 Run the full Python and frontend automated test suites (`.venv/bin/pytest -v`, `cd frontend && npm test && npm run typecheck`) and `openspec validate hard-scientific-rag-benchmark --strict`, confirming zero failures or regressions.
-- [ ] 4.2 Verify Docling page-number alignment against the 7 ingested PDFs in local Docker (`opensearch` + `docling-serve`), run the retrieval-only baseline (`rag eval --verify-manifest --retrieval-only --k 5`) across all 160 queries (and `dev`/`test` splits), and pause for user confirmation on whether to execute full Q&A + `--judge` on `dev` (40 queries) or all 160 queries before incurring LLM API calls.
+- [x] 4.2 Verify Docling page-number alignment against the 7 ingested PDFs in local Docker (`opensearch` + `docling-serve`), run the retrieval-only baseline (`rag eval --verify-manifest --retrieval-only --k 5`) across all 160 queries (and `dev`/`test` splits), and pause for user confirmation on whether to execute full Q&A + `--judge` on `dev` (40 queries) or all 160 queries before incurring LLM API calls.
 
 ## Workflow follow-up
 
