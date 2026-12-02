@@ -1,6 +1,6 @@
 # Corpus and ingestion
 
-Baseline implemented for local plain-text (`.md`, `.markdown`, `.txt`) and `docling-serve` rich documents (`.pdf`, Office, `.csv`, `.html`, `.adoc`, optional images); see [openspec/specs/](../../openspec/specs/) (`multi-format-ingestion`, `document-chunking`, `opensearch-chunk-embedding`). External connectors and automated retention purging remain `UNDECIDED`.
+Baseline implemented for local plain-text (`.md`, `.markdown`, `.txt`), `docling-serve` rich documents (`.pdf`, Office, `.csv`, `.html`, `.adoc`, optional images), and single-operator Google Drive OAuth folder ingestion (`gdrive://<folder_id>` with recursive subfolders, Google Docs/Sheets/Slides export, and stable `external_id` tracking in SQLite `SCHEMA_VERSION = 4`); see [openspec/specs/](../../openspec/specs/) (`multi-format-ingestion`, `document-chunking`, `opensearch-chunk-embedding`) and [openspec/changes/google-drive-ingestion/](../../openspec/changes/google-drive-ingestion/). Webhooks, multi-user ACL sync, and automated retention purging remain `UNDECIDED`.
 
 ## Source records and lineage
 
