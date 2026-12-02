@@ -7,8 +7,13 @@ import type {
   DocumentsPageResponse,
   EvalReport,
   EvalRequest,
+  GoogleDriveAuthStartResponse,
+  GoogleDriveAuthStatus,
+  GoogleDriveDisconnectResponse,
+  GoogleDriveFoldersResponse,
   HealthResponse,
   IngestDirectoryRequest,
+  IngestGoogleDriveRequest,
   IngestResponse,
   SearchRequest,
   SearchResponse,
@@ -227,6 +232,68 @@ export function runEvaluation(
   signal?: AbortSignal,
 ): Promise<EvalReport> {
   return requestJson<EvalReport>("/api/v1/eval", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+}
+
+export function fetchGDriveAuthStatus(
+  signal?: AbortSignal,
+): Promise<GoogleDriveAuthStatus> {
+  return requestJson<GoogleDriveAuthStatus>(
+    "/api/v1/connectors/gdrive/auth/status",
+    { signal },
+  );
+}
+
+export function startGDriveAuth(
+  signal?: AbortSignal,
+): Promise<GoogleDriveAuthStartResponse> {
+  return requestJson<GoogleDriveAuthStartResponse>(
+    "/api/v1/connectors/gdrive/auth/start",
+    { method: "POST", signal },
+  );
+}
+
+export function disconnectGDrive(
+  signal?: AbortSignal,
+): Promise<GoogleDriveDisconnectResponse> {
+  return requestJson<GoogleDriveDisconnectResponse>(
+    "/api/v1/connectors/gdrive/auth/disconnect",
+    { method: "POST", signal },
+  );
+}
+
+export interface ListGDriveFoldersParams {
+  parent_id?: string | null;
+  query?: string | null;
+  page_token?: string | null;
+}
+
+export function fetchGDriveFolders(
+  params: ListGDriveFoldersParams = {},
+  signal?: AbortSignal,
+): Promise<GoogleDriveFoldersResponse> {
+  const search = new URLSearchParams();
+  if (params.parent_id) search.set("parent_id", params.parent_id);
+  if (params.query) search.set("query", params.query);
+  if (params.page_token) search.set("page_token", params.page_token);
+  const qs = search.toString();
+  return requestJson<GoogleDriveFoldersResponse>(
+    qs
+      ? `/api/v1/connectors/gdrive/folders?${qs}`
+      : "/api/v1/connectors/gdrive/folders",
+    { signal },
+  );
+}
+
+export function ingestGDriveFolder(
+  body: IngestGoogleDriveRequest,
+  signal?: AbortSignal,
+): Promise<IngestResponse> {
+  return requestJson<IngestResponse>("/api/v1/ingest/gdrive", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),

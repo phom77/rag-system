@@ -7,6 +7,9 @@ import {
   sampleDocumentsAlpha,
   sampleDocumentsBeta,
   sampleEvalRetrievalOnlyReport,
+  sampleGDriveFolders,
+  sampleGDriveIngestResponse,
+  sampleGDriveStatusConnected,
   sampleIngestResponse,
   sampleSearchResponse,
 } from "../fixtures";
@@ -69,5 +72,31 @@ export const defaultHandlers = [
 
   http.post("/api/v1/eval", () =>
     HttpResponse.json(sampleEvalRetrievalOnlyReport),
+  ),
+
+  http.get("/api/v1/connectors/gdrive/auth/status", () =>
+    HttpResponse.json(sampleGDriveStatusConnected),
+  ),
+
+  http.post("/api/v1/connectors/gdrive/auth/start", () =>
+    HttpResponse.json({
+      auth_url: "https://accounts.google.com/o/oauth2/v2/auth?state=test-state",
+      state: "test-state",
+    }),
+  ),
+
+  http.post("/api/v1/connectors/gdrive/auth/disconnect", () =>
+    HttpResponse.json({ disconnected: true }),
+  ),
+
+  http.get("/api/v1/connectors/gdrive/folders", () =>
+    HttpResponse.json({
+      items: sampleGDriveFolders,
+      next_page_token: null,
+    }),
+  ),
+
+  http.post("/api/v1/ingest/gdrive", () =>
+    HttpResponse.json(sampleGDriveIngestResponse),
   ),
 ];

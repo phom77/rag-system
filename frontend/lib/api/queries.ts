@@ -5,8 +5,11 @@ import {
   fetchCorpora,
   fetchDocumentChunks,
   fetchDocuments,
+  fetchGDriveAuthStatus,
+  fetchGDriveFolders,
   fetchHealth,
   type ListDocumentsParams,
+  type ListGDriveFoldersParams,
 } from "./client";
 
 export const queryKeys = {
@@ -15,6 +18,9 @@ export const queryKeys = {
   documents: (params: ListDocumentsParams) =>
     ["documents", params.corpus_id ?? null, params.limit ?? 50, params.offset ?? 0] as const,
   documentChunks: (docId: string | null) => ["documentChunks", docId] as const,
+  gdriveAuthStatus: ["gdriveAuthStatus"] as const,
+  gdriveFolders: (params: ListGDriveFoldersParams) =>
+    ["gdriveFolders", params.parent_id ?? null, params.query ?? "", params.page_token ?? null] as const,
 };
 
 export function useHealthQuery() {
@@ -55,5 +61,24 @@ export function useDocumentChunksQuery(docId: string | null) {
       return fetchDocumentChunks(docId, signal);
     },
     enabled: Boolean(docId),
+  });
+}
+
+export function useGDriveAuthStatusQuery() {
+  return useQuery({
+    queryKey: queryKeys.gdriveAuthStatus,
+    queryFn: ({ signal }) => fetchGDriveAuthStatus(signal),
+    staleTime: 10_000,
+  });
+}
+
+export function useGDriveFoldersQuery(
+  params: ListGDriveFoldersParams,
+  options: { enabled?: boolean } = {},
+) {
+  return useQuery({
+    queryKey: queryKeys.gdriveFolders(params),
+    queryFn: ({ signal }) => fetchGDriveFolders(params, signal),
+    enabled: options.enabled ?? true,
   });
 }

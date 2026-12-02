@@ -1,5 +1,6 @@
 import { DirectoryIngestForm } from "@/components/knowledge/directory-ingest-form";
 import { DocumentInventory } from "@/components/knowledge/document-inventory";
+import { GoogleDriveIngestCard } from "@/components/knowledge/google-drive-ingest-card";
 import { UploadDropzone } from "@/components/knowledge/upload-dropzone";
 
 export default function KnowledgePage() {
@@ -10,8 +11,8 @@ export default function KnowledgePage() {
           Knowledge & Documents
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Upload documents or ingest local directories, inspect stored chunks,
-          and manage active corpus files.
+          Upload documents, ingest local directories, or sync Google Drive
+          folders, then inspect stored chunks and manage active corpus files.
         </p>
       </div>
 
@@ -19,6 +20,8 @@ export default function KnowledgePage() {
         <UploadDropzone />
         <DirectoryIngestForm />
       </div>
+
+      <GoogleDriveIngestCard />
 
       <DocumentInventory />
     </div>
