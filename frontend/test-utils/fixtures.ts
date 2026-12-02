@@ -4,6 +4,8 @@ import type {
   CorpusItem,
   DocumentItem,
   EvalReport,
+  GoogleDriveAuthStatus,
+  GoogleDriveFolderItem,
   HealthResponse,
   IngestResponse,
   SearchResponse,
@@ -286,4 +288,65 @@ export const sampleEvalRetrievalOnlyReport: EvalReport = {
     },
   ],
   unmeasured_metrics: ["qa_metrics", "judge_groundedness", "judge_answer_quality"],
+};
+
+export const sampleGDriveStatusConnected: GoogleDriveAuthStatus = {
+  configured: true,
+  connected: true,
+  account_email: "operator@example.com",
+  account_name: "Operator",
+  redirect_uri: "http://localhost:3000/api/v1/connectors/gdrive/auth/callback",
+  scopes: ["https://www.googleapis.com/auth/drive.readonly"],
+};
+
+export const sampleGDriveStatusDisconnected: GoogleDriveAuthStatus = {
+  configured: true,
+  connected: false,
+  account_email: null,
+  account_name: null,
+  redirect_uri: "http://localhost:3000/api/v1/connectors/gdrive/auth/callback",
+  scopes: ["https://www.googleapis.com/auth/drive.readonly"],
+};
+
+export const sampleGDriveStatusUnconfigured: GoogleDriveAuthStatus = {
+  configured: false,
+  connected: false,
+  account_email: null,
+  account_name: null,
+  redirect_uri: "http://localhost:3000/api/v1/connectors/gdrive/auth/callback",
+  scopes: ["https://www.googleapis.com/auth/drive.readonly"],
+};
+
+export const sampleGDriveFolders: GoogleDriveFolderItem[] = [
+  {
+    id: "gdrive_folder_12345",
+    name: "Research Papers",
+    modified_time: "2026-12-01T10:00:00Z",
+  },
+  {
+    id: "gdrive_folder_67890",
+    name: "Engineering Specs",
+    modified_time: "2026-12-01T11:00:00Z",
+  },
+];
+
+export const sampleGDriveIngestResponse: IngestResponse = {
+  root: "gdrive://gdrive_folder_12345",
+  run_id: 9,
+  counts: { new: 2, unchanged: 0, skipped: 0, failed: 0 },
+  total_passages: 6,
+  files: [
+    {
+      source_path: "Design Spec.docx",
+      outcome: "new",
+      reason: null,
+      passages: 4,
+    },
+    {
+      source_path: "Sub/paper.pdf",
+      outcome: "new",
+      reason: null,
+      passages: 2,
+    },
+  ],
 };

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This is the shared contract for the RAG repository. The current product is a single-operator local RAG application consisting of a Python 3.12+ CLI and FastAPI backend (`src/rag/`), SQLite metadata persistence (`data/rag.sqlite3`), an OpenSearch 3.8 kNN chunk store, a Docling Serve multi-format extractor, OpenAI-compatible embedding/LLM clients, a Next.js 15 / React 19 / TypeScript Web UI (`frontend/`), a Docker Compose stack (`docker-compose.yml`), and a 7-paper 160-query evaluation benchmark (`benchmarks/`). Multi-user auth/ACLs/tenancy, cloud connectors, hybrid retrieval/reranking, and production hosting remain `UNDECIDED`.
+This is the shared contract for the RAG repository. The current product is a single-operator local RAG application consisting of a Python 3.12+ CLI and FastAPI backend (`src/rag/`), SQLite metadata persistence (`data/rag.sqlite3`), an OpenSearch 3.8 kNN chunk store, a Docling Serve multi-format extractor, a single-operator Google Drive OAuth folder ingestion connector (`src/rag/gdrive.py`), OpenAI-compatible embedding/LLM clients, a Next.js 15 / React 19 / TypeScript Web UI (`frontend/`), a Docker Compose stack (`docker-compose.yml`), and a 7-paper 160-query evaluation benchmark (`benchmarks/`). Multi-user auth/ACLs/tenancy, additional cloud connectors/webhooks, hybrid retrieval/reranking, and production hosting remain `UNDECIDED`.
 
 ## Repository map and verification commands
 

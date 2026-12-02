@@ -812,7 +812,7 @@ def evaluate_benchmark(
     llm: ChatLLM | None = None,
     judge_llm: ChatLLM | None = None,
     manifest: BenchmarkManifest | None = None,
-    root_path: Path | None = None,
+    root_path: Path | str | None = None,
     k: int = DEFAULT_TOP_K,
     min_score: float | None = None,
     retrieval_only: bool = False,
@@ -842,7 +842,7 @@ def evaluate_benchmark(
                 db_path,
                 chunk_store=chunk_store,
                 embedder=embedder,
-                root_path=Path(corpus.root_path),
+                root_path=corpus.root_path,
                 k=k,
                 min_score=min_score,
             )
@@ -1064,7 +1064,7 @@ def evaluate_retrieval(
     chunk_store: ChunkStore,
     embedder: Embedder,
     manifest: BenchmarkManifest | None = None,
-    root_path: Path | None = None,
+    root_path: Path | str | None = None,
     k: int = DEFAULT_TOP_K,
     min_score: float | None = None,
 ) -> EvalReport:
@@ -1091,7 +1091,7 @@ def evaluate_qa(
     llm: ChatLLM,
     judge_llm: ChatLLM | None = None,
     manifest: BenchmarkManifest | None = None,
-    root_path: Path | None = None,
+    root_path: Path | str | None = None,
     k: int = DEFAULT_TOP_K,
     min_score: float | None = None,
 ) -> EvalReport:

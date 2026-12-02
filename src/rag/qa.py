@@ -228,7 +228,7 @@ def answer_question(
     chunk_store: ChunkStore,
     embedder: Embedder,
     llm: ChatLLM,
-    root_path: Path | None = None,
+    root_path: Path | str | None = None,
     k: int = DEFAULT_TOP_K,
     min_score: float | None = None,
 ) -> QAResult:

@@ -5,9 +5,12 @@ import { useEffect, useRef } from "react";
 import {
   askQuestion,
   deleteDocument,
+  disconnectGDrive,
   ingestDirectory,
+  ingestGDriveFolder,
   runEvaluation,
   searchChunks,
+  startGDriveAuth,
   uploadFiles,
 } from "./client";
 import { queryKeys } from "./queries";
@@ -15,6 +18,7 @@ import type {
   AskRequest,
   EvalRequest,
   IngestDirectoryRequest,
+  IngestGoogleDriveRequest,
   SearchRequest,
   UploadFilesParams,
 } from "./types";
@@ -111,5 +115,38 @@ export function useEvalMutation() {
   return useMutation({
     mutationFn: ({ body, signal }: { body: EvalRequest; signal?: AbortSignal }) =>
       runEvaluation(body, signal),
+  });
+}
+
+export function useStartGDriveAuthMutation() {
+  return useMutation({
+    mutationFn: () => startGDriveAuth(),
+  });
+}
+
+export function useDisconnectGDriveMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => disconnectGDrive(),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.gdriveAuthStatus }),
+        queryClient.invalidateQueries({ queryKey: ["gdriveFolders"] }),
+      ]);
+    },
+  });
+}
+
+export function useIngestGDriveMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: IngestGoogleDriveRequest) => ingestGDriveFolder(body),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.corpora }),
+        queryClient.invalidateQueries({ queryKey: ["documents"] }),
+        queryClient.invalidateQueries({ queryKey: ["documentChunks"] }),
+      ]);
+    },
   });
 }

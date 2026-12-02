@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from rag.config import ConfigError, DoclingConfig, LLMConfig, ServerConfig
+from rag.config import ConfigError, DoclingConfig, GoogleDriveConfig, LLMConfig, ServerConfig
 
 
 def test_llm_config_explicit_env_and_secret_redaction(monkeypatch):
@@ -125,4 +125,39 @@ def test_server_config_defaults_and_overrides(monkeypatch, tmp_path):
 
     with pytest.raises(ConfigError, match="RAG_API_PORT"):
         ServerConfig(port=70000)
+
+
+def test_google_drive_config_defaults_env_and_secret_redaction(monkeypatch, tmp_path):
+    for var in (
+        "GOOGLE_OAUTH_CLIENT_ID",
+        "GOOGLE_OAUTH_CLIENT_SECRET",
+        "GOOGLE_OAUTH_REDIRECT_URI",
+        "GOOGLE_OAUTH_FRONTEND_REDIRECT",
+        "GOOGLE_OAUTH_TOKEN_PATH",
+        "GOOGLE_DRIVE_TIMEOUT",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    unconfigured = GoogleDriveConfig.from_env()
+    assert unconfigured.is_configured is False
+    with pytest.raises(ConfigError, match="GOOGLE_OAUTH_CLIENT_ID"):
+        unconfigured.require_configured()
+
+    secret = "GOCSPX-super-secret-value"
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_ID", "client-id-123.apps.googleusercontent.com")
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_SECRET", secret)
+    monkeypatch.setenv("GOOGLE_OAUTH_REDIRECT_URI", "https://rag.example.com/api/v1/connectors/gdrive/auth/callback")
+    monkeypatch.setenv("GOOGLE_OAUTH_FRONTEND_REDIRECT", "https://rag.example.com/knowledge")
+    monkeypatch.setenv("GOOGLE_OAUTH_TOKEN_PATH", str(tmp_path / "gdrive_token.json"))
+    monkeypatch.setenv("GOOGLE_DRIVE_TIMEOUT", "45")
+
+    configured = GoogleDriveConfig.from_env()
+    assert configured.is_configured is True
+    configured.require_configured()
+    assert configured.token_path == tmp_path / "gdrive_token.json"
+    assert configured.timeout == 45.0
+    assert secret not in repr(configured)
+
+    with pytest.raises(ConfigError, match="GOOGLE_OAUTH_REDIRECT_URI"):
+        GoogleDriveConfig(redirect_uri="ftp://invalid")
 

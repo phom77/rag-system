@@ -25,7 +25,7 @@ def test_sqlite_v2_schema_has_no_chunks_table(db_path):
         }
         assert "chunks" not in tables
         assert {"corpora", "documents", "revisions", "chunk_configs", "runs", "run_files"} <= tables
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == storage.SCHEMA_VERSION
     finally:
         conn.close()
 
@@ -58,7 +58,7 @@ def test_v1_database_migrates_to_v2_and_drops_chunks(db_path):
 
     conn = storage.connect(db_path)
     try:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == storage.SCHEMA_VERSION
         tables = {
             row[0]
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
@@ -276,7 +276,7 @@ def test_v2_database_migrates_to_v3_preserving_active_documents_and_persists_par
 
     conn = storage.connect(db_path)
     try:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == storage.SCHEMA_VERSION
         doc = storage.get_document(conn, "d1")
         assert doc is not None
         assert doc.current_revision_id == "r1"
@@ -343,5 +343,98 @@ def test_list_corpora_list_documents_pagination_and_resolve_by_id(
         assert total2 == 2
         assert len(page2) == 1
         assert page2[0].source_path == "b.md"
+    finally:
+        conn.close()
+
+
+def test_v3_database_migrates_to_v4_preserving_revisions_and_supporting_external_id(db_path):
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(db_path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE corpora (corpus_id TEXT PRIMARY KEY, root_path TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL);
+            CREATE TABLE documents (
+                doc_id TEXT PRIMARY KEY, corpus_id TEXT NOT NULL REFERENCES corpora(corpus_id),
+                source_path TEXT NOT NULL, status TEXT NOT NULL, current_revision_id TEXT,
+                current_config_id TEXT, current_embedding_model TEXT, source_sha256 TEXT,
+                parser TEXT, updated_at TEXT NOT NULL, UNIQUE (corpus_id, source_path)
+            );
+            CREATE TABLE revisions (
+                doc_id TEXT NOT NULL REFERENCES documents(doc_id),
+                revision_id TEXT NOT NULL, content TEXT NOT NULL,
+                byte_size INTEGER NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (doc_id, revision_id)
+            );
+            CREATE TABLE chunk_configs (config_id TEXT PRIMARY KEY, settings_json TEXT NOT NULL);
+            CREATE TABLE runs (run_id INTEGER PRIMARY KEY AUTOINCREMENT, corpus_id TEXT NOT NULL,
+                config_id TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT NOT NULL, counts_json TEXT NOT NULL);
+            CREATE TABLE run_files (run_id INTEGER NOT NULL, source_path TEXT NOT NULL,
+                outcome TEXT NOT NULL, reason TEXT, PRIMARY KEY (run_id, source_path, outcome));
+            INSERT INTO corpora VALUES ('c1', '/tmp/c1', '2026-01-01');
+            INSERT INTO documents VALUES ('d1', 'c1', 'a.md', 'active', 'r1', 'cfg1', 'm1', 'sha1', 'plain_text', '2026-01-01');
+            INSERT INTO revisions VALUES ('d1', 'r1', '# A', 3, '2026-01-01');
+            PRAGMA user_version = 3;
+            """
+        )
+
+    conn = storage.connect(db_path)
+    try:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
+        doc1 = storage.get_document(conn, "d1")
+        assert doc1 is not None
+        assert doc1.source_path == "a.md"
+        assert doc1.external_id is None
+        assert storage.revision_content(conn, "d1", "r1") == "# A"
+
+        # Two Drive files in the same folder with identical display names and distinct external_id values.
+        gdrive_root = "gdrive://folder_123"
+        gdrive_corpus = storage.ids.corpus_id(gdrive_root)
+        storage.ensure_corpus(conn, gdrive_corpus, gdrive_root)
+        storage.store_revision(
+            conn,
+            corpus=gdrive_corpus,
+            document=storage.ids.doc_id(gdrive_corpus, "gdrive:fileA"),
+            source_path="Report.pdf",
+            revision="revA",
+            content="Alpha",
+            byte_size=5,
+            config=ChunkConfig(),
+            external_id="fileA",
+        )
+        storage.store_revision(
+            conn,
+            corpus=gdrive_corpus,
+            document=storage.ids.doc_id(gdrive_corpus, "gdrive:fileB"),
+            source_path="Report.pdf",
+            revision="revB",
+            content="Beta",
+            byte_size=4,
+            config=ChunkConfig(),
+            external_id="fileB",
+        )
+
+        # Renaming fileA updates source_path in place for the same doc_id and external_id.
+        doc_a_id = storage.ids.doc_id(gdrive_corpus, "gdrive:fileA")
+        storage.store_revision(
+            conn,
+            corpus=gdrive_corpus,
+            document=doc_a_id,
+            source_path="Sub/RenamedReport.pdf",
+            revision="revA",
+            content="Alpha",
+            byte_size=5,
+            config=ChunkConfig(),
+            external_id="fileA",
+        )
+        doc_a = storage.get_document(conn, doc_a_id)
+        assert doc_a is not None
+        assert doc_a.source_path == "Sub/RenamedReport.pdf"
+        assert doc_a.external_id == "fileA"
+
+        resolved = storage.resolve_corpus(conn, "gdrive://folder_123")
+        assert resolved.corpus_id == gdrive_corpus
+        assert resolved.root_path == gdrive_root
+        # Also handle Path("gdrive://folder_123") collapsing "//" to "/".
+        resolved_from_path = storage.resolve_corpus(conn, storage.Path("gdrive://folder_123"))
+        assert resolved_from_path.corpus_id == gdrive_corpus
     finally:
         conn.close()

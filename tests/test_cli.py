@@ -630,3 +630,93 @@ def test_cli_serve_invokes_uvicorn_with_server_config(tmp_path, monkeypatch):
     assert recorded["host"] == "0.0.0.0"
     assert recorded["port"] == 8123
     assert recorded["app"] is not None
+
+
+def test_cli_gdrive_status_disconnect_and_ingest(tmp_path, db_path, monkeypatch, capsys):
+    import time
+    from urllib.parse import parse_qs, urlparse
+
+    import httpx
+
+    from rag.config import GoogleDriveConfig
+    from rag.gdrive import FOLDER_MIME_TYPE, GoogleDriveClient, GoogleOAuthClient, OAuthToken
+
+    token_path = tmp_path / "gdrive_token.json"
+    cfg = GoogleDriveConfig(
+        client_id="cli-client-id",
+        client_secret="cli-super-secret",
+        token_path=token_path,
+    )
+    folder_id = "folder_cli_123456"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.startswith(f"https://www.googleapis.com/drive/v3/files/{folder_id}?"):
+            return httpx.Response(
+                200,
+                json={"id": folder_id, "name": "CLIFolder", "mimeType": FOLDER_MIME_TYPE, "trashed": False},
+            )
+        if url.startswith("https://www.googleapis.com/drive/v3/files?"):
+            q = parse_qs(urlparse(url).query).get("q", [""])[0]
+            if f"'{folder_id}' in parents" in q:
+                return httpx.Response(
+                    200,
+                    json={
+                        "files": [
+                            {"id": "cli_md_111111", "name": "hello.md", "mimeType": "text/markdown", "size": "24"},
+                        ]
+                    },
+                )
+        if "/files/cli_md_111111?" in url:
+            return httpx.Response(200, content=b"# Hello\n\nCLI Drive body.")
+        if url.startswith("https://oauth2.googleapis.com/revoke"):
+            return httpx.Response(200)
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    oauth_factory = lambda: GoogleOAuthClient(cfg, transport=transport)  # noqa: E731
+    oauth_seed = oauth_factory()
+    oauth_seed.token_store.save(
+        OAuthToken(
+            access_token="tok-cli",
+            refresh_token="ref-cli",
+            expires_at=time.time() + 3600,
+            account_email="cli-user@example.com",
+        )
+    )
+    oauth_seed.close()
+
+    store = FakeChunkStore()
+    monkeypatch.setattr(cli, "_build_chunk_store", lambda _args: store)
+    monkeypatch.setattr(cli, "_build_gdrive_oauth", oauth_factory)
+    monkeypatch.setattr(
+        cli,
+        "_build_gdrive_client",
+        lambda oauth: GoogleDriveClient(oauth, transport=transport, retry_base_delay=0.0),
+    )
+
+    assert cli.main(["gdrive", "status"]) == 0
+    status_out = capsys.readouterr().out
+    assert "connected: True" in status_out
+    assert "cli-user@example.com" in status_out
+    assert "cli-super-secret" not in status_out
+
+    assert cli.main(["gdrive", "ingest", folder_id, "--db", str(db_path), "--no-embed"]) == 0
+    ingest_out = capsys.readouterr().out
+    assert f"gdrive://{folder_id}" in ingest_out
+    assert "new: 1" in ingest_out
+
+    assert cli.main(["show", "hello.md", "--db", str(db_path), "--root", f"gdrive://{folder_id}"]) == 0
+    show_out = capsys.readouterr().out
+    assert "CLI Drive body." in show_out
+
+    assert cli.main(["gdrive", "disconnect"]) == 0
+    disc_out = capsys.readouterr().out
+    assert "Disconnected Google Drive." in disc_out
+    assert not token_path.exists()
+
+    # Unauthenticated ingest exits 2.
+    unauth_code = cli.main(["gdrive", "ingest", folder_id, "--db", str(db_path), "--no-embed"])
+    unauth_err = capsys.readouterr().err
+    assert unauth_code == 2
+    assert "not connected" in unauth_err

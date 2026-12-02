@@ -31,6 +31,7 @@ export interface DocumentItem {
   source_sha256: string | null;
   parser: string | null;
   updated_at: string;
+  external_id?: string | null;
 }
 
 export interface DocumentsPageResponse {
@@ -284,4 +285,45 @@ export interface EvalReport {
   by_language?: SliceMetrics[];
   queries: QueryEvalTrace[];
   unmeasured_metrics: string[];
+}
+
+export interface GoogleDriveAuthStatus {
+  configured: boolean;
+  connected: boolean;
+  account_email?: string | null;
+  account_name?: string | null;
+  redirect_uri: string;
+  scopes: string[];
+}
+
+export interface GoogleDriveAuthStartResponse {
+  auth_url: string;
+  state: string;
+}
+
+export interface GoogleDriveDisconnectResponse {
+  disconnected: boolean;
+}
+
+export interface GoogleDriveFolderItem {
+  id: string;
+  name: string;
+  modified_time?: string | null;
+}
+
+export interface GoogleDriveFoldersResponse {
+  items: GoogleDriveFolderItem[];
+  next_page_token?: string | null;
+}
+
+export interface IngestGoogleDriveRequest {
+  folder_id: string;
+  chunk_size?: number;
+  chunk_overlap?: number;
+  max_bytes?: number;
+  no_embed?: boolean;
+  embedding_model?: string | null;
+  docling_ocr?: boolean | null;
+  docling_ocr_lang?: string | null;
+  include_images?: boolean | null;
 }
