@@ -1,6 +1,6 @@
 # RAG evaluation plan
 
-Dataset, baseline, k, thresholds, sample size, rubric, annotators, and cadence — TBD. Once the protocol is approved, use the results to compare changes and check quality attributes.
+Baseline evaluation harness (`src/rag/evaluation.py`) and 7-paper 160-query benchmark (`papers-7-hard-v1`, `benchmarks/README.md`) are implemented; see `rag-evaluation` and `rag-benchmark-suite` in [openspec/specs/](../../openspec/specs/). Release gate thresholds and evaluation cadence remain `TBD`.
 
 ## Versioned dataset
 

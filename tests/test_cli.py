@@ -7,10 +7,9 @@ import sqlite3
 import subprocess
 import sys
 
+from conftest import SAMPLE_CORPUS, FakeChunkStore, FakeEmbedder
 from rag import cli
 from rag.llm import LLMError
-
-from conftest import SAMPLE_CORPUS, FakeChunkStore, FakeEmbedder
 
 
 def _run_cli(*args: str) -> subprocess.CompletedProcess[str]:
@@ -274,6 +273,7 @@ def test_cli_multi_format_ingest_skips_unchanged_pdf_and_formats_page_citations(
     write, db_path, monkeypatch, capsys
 ):
     import httpx
+
     from rag import ingest as ingest_mod
     from rag.docling_client import DoclingServeClient
 
@@ -366,7 +366,9 @@ def test_cli_eval_retrieval_only_full_qa_with_judge_and_manifest_mismatch(
     tmp_path, db_path, monkeypatch, capsys
 ):
     import hashlib
+
     import httpx
+
     from rag import ingest as ingest_mod
     from rag.docling_client import DoclingServeClient
 

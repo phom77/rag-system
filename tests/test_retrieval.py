@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import json
-
 import httpx
 import pytest
 
+from conftest import FakeEmbedder
 from rag import storage
 from rag.config import EmbeddingConfig
 from rag.docling_client import DoclingConversionResult, ExtractedPage
@@ -12,8 +11,6 @@ from rag.embeddings import EmbeddingError, OpenAICompatibleEmbedder
 from rag.ingest import ingest_directory
 from rag.opensearch_store import OpenSearchStoreError
 from rag.retrieval import QueryValidationError, RetrievalError, retrieve_chunks
-
-from conftest import FakeEmbedder
 
 
 class _KeywordEmbedder:

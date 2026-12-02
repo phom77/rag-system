@@ -4,11 +4,10 @@ import sqlite3
 
 import pytest
 
+from conftest import FakeEmbedder
 from rag import storage
 from rag.chunking import ChunkConfig
 from rag.ingest import ingest_directory
-
-from conftest import FakeEmbedder
 
 
 def _table_counts(db_path) -> dict[str, int]:

@@ -43,7 +43,6 @@ from rag.ingest import OUTCOMES, FileResult, ingest_directory
 from rag.llm import ChatLLM, LLMError, OpenAICompatibleLLM
 from rag.normalize import DEFAULT_MAX_BYTES
 from rag.opensearch_store import ChunkStore, OpenSearchChunkStore, OpenSearchStoreError, create_client
-from rag.qa import answer_question
 from rag.retrieval import DEFAULT_TOP_K, QueryValidationError, RetrievalError, retrieve_chunks
 
 _SAFE_SLUG = re.compile(r"[^A-Za-z0-9._-]+")

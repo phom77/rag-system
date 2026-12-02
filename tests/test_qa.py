@@ -5,13 +5,12 @@ from collections.abc import Sequence
 
 import pytest
 
+from conftest import FakeEmbedder
 from rag.config import DoclingConfig
 from rag.docling_client import DoclingConversionResult, ExtractedPage
 from rag.ingest import ingest_directory
 from rag.llm import ChatMessage, LLMError
 from rag.qa import answer_question
-
-from conftest import FakeEmbedder
 
 
 class FakeLLM:

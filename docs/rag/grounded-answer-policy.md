@@ -1,6 +1,6 @@
 # Grounded answer policy
 
-Applies when the product generates answers. Output format, level of detail, evidence sufficiency threshold, wording, and next action — UNDECIDED.
+Baseline implemented in `src/rag/qa.py` (`grounded-question-answering` in [openspec/specs/](../../openspec/specs/)): single-turn JSON responses (`answered` / `no_answer`), `<evidence>` untrusted-data framing, and strict candidate-set citation validation that withholds answers on missing or invalid citations. Multi-turn memory and streaming behavior remain `UNDECIDED`.
 
 | State | Behavior to confirm in the spec |
 | --- | --- |

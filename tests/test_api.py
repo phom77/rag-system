@@ -5,12 +5,11 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from conftest import FakeChunkStore, FakeEmbedder
 from rag.api import create_app
 from rag.config import ServerConfig
 from rag.docling_client import DoclingConversionResult, ExtractedPage
 from rag.llm import ChatMessage, LLMError
-
-from conftest import FakeChunkStore, FakeEmbedder
 
 
 class _FakeDoclingClient:

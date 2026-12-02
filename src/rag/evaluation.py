@@ -9,7 +9,7 @@ import time
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -1036,7 +1036,7 @@ def evaluate_benchmark(
     )
 
     return EvalReport(
-        generated_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        generated_at=datetime.now(UTC).isoformat(timespec="seconds"),
         snapshot_id=manifest.snapshot_id if manifest is not None else None,
         corpus_root=corpus.root_path,
         corpus_id=corpus.corpus_id,

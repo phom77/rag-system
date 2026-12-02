@@ -96,7 +96,7 @@ class FakeChunkStore:
                 record[embedding_field_name(embedding_model)] = list(embeddings[idx])
             self.chunks[cid] = record
 
-        for cid, rec in self.chunks.items():
+        for _cid, rec in self.chunks.items():
             if (
                 rec["doc_id"] == document
                 and rec["is_current"]
@@ -178,7 +178,7 @@ class FakeChunkStore:
             if q_norm == 0 or d_norm == 0:
                 cos_sim = 0.0
             else:
-                cos_sim = sum(a * float(b) for a, b in zip(q_vec, doc_vec)) / (q_norm * d_norm)
+                cos_sim = sum(a * float(b) for a, b in zip(q_vec, doc_vec, strict=True)) / (q_norm * d_norm)
             score = (1.0 + cos_sim) / 2.0
             payload = {key: val for key, val in rec.items() if not str(key).startswith("chunk_embedding")}
             payload["score"] = score

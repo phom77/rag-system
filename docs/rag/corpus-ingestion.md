@@ -1,6 +1,6 @@
 # Corpus and ingestion
 
-Corpus, usage rights, formats, languages, size, update frequency, and owners — TBD. Connectors, parsers, chunking, and indexes — UNDECIDED.
+Baseline implemented for local plain-text (`.md`, `.markdown`, `.txt`) and `docling-serve` rich documents (`.pdf`, Office, `.csv`, `.html`, `.adoc`, optional images); see [openspec/specs/](../../openspec/specs/) (`multi-format-ingestion`, `document-chunking`, `opensearch-chunk-embedding`). External connectors and automated retention purging remain `UNDECIDED`.
 
 ## Source records and lineage
 

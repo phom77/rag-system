@@ -1,6 +1,13 @@
 # Security threat model
 
-Use this template during discovery. Assets, actors, flows, and deployment boundaries — TBD. ACLs, tenant isolation, storage, retention, and data recipients — UNDECIDED.
+Current scope covers a **single-operator local deployment** (`docker-compose.yml` binding ports to `127.0.0.1`). Multi-user ACLs, identity, tenant isolation, and production retention/purge SLAs remain `UNDECIDED` and out of scope until approved.
+
+## Implemented controls and residual risks
+
+- **Network & secrets:** Compose services bind to `127.0.0.1`; `.env`, `data/`, and benchmark PDFs/reports are git-ignored. *Residual risk:* local OpenSearch uses `OPENSEARCH_VERIFY_SSL=false` for self-signed dev TLS, and external OpenAI-compatible endpoints (e.g., ngrok proxies) transmit queries and retrieved passages off-host.
+- **Ingestion boundaries:** Directory discovery ignores hidden files and refuses symlinks (`followlinks=False`). Browser uploads sanitize corpus slugs and filenames, reject unsupported extensions and path-traversal attempts, enforce `max_bytes`, and detect encrypted PDFs.
+- **Prompt injection & citation integrity:** Retrieved chunks are wrapped in `<evidence>` blocks with `</evidence>` escaping and untrusted-data instructions; LLM outputs are parsed strictly as JSON and every citation is validated against the retrieved candidate set (withholding the answer on any invalid or missing citation).
+- **Access control & deletion:** Corpus scoping uses `corpus_id` and `is_current=true` filters. Deleting a document marks `status='removed'` in SQLite, sets `is_current=false` in OpenSearch, and unlinks managed upload files, while historical `revisions` rows in SQLite are retained unless purged manually. *Residual risk:* no authentication, RBAC, or per-document ACLs exist yet.
 
 ## Inventory and trust boundaries
 
