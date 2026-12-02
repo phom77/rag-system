@@ -12,7 +12,7 @@ from pathlib import Path
 from rag import ids
 from rag.chunking import ChunkConfig
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _SCHEMA = """
 CREATE TABLE corpora (
@@ -25,15 +25,21 @@ CREATE TABLE documents (
     doc_id                  TEXT PRIMARY KEY,
     corpus_id               TEXT NOT NULL REFERENCES corpora(corpus_id),
     source_path             TEXT NOT NULL,
+    external_id             TEXT,
     status                  TEXT NOT NULL CHECK (status IN ('active', 'removed')),
     current_revision_id     TEXT,
     current_config_id       TEXT,
     current_embedding_model TEXT,
     source_sha256           TEXT,
     parser                  TEXT,
-    updated_at              TEXT NOT NULL,
-    UNIQUE (corpus_id, source_path)
+    updated_at              TEXT NOT NULL
 );
+
+CREATE INDEX idx_documents_corpus_source_path
+    ON documents(corpus_id, source_path);
+
+CREATE UNIQUE INDEX idx_documents_corpus_external_id
+    ON documents(corpus_id, external_id);
 
 CREATE TABLE revisions (
     doc_id      TEXT NOT NULL REFERENCES documents(doc_id),
@@ -105,6 +111,8 @@ class DocumentState:
     current_embedding_model: str | None
     source_sha256: str | None = None
     parser: str | None = None
+    source_path: str = ""
+    external_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -122,6 +130,7 @@ class DocumentRecord:
     source_sha256: str | None
     parser: str | None
     updated_at: str
+    external_id: str | None = None
 
 
 def utc_now() -> str:
@@ -149,9 +158,14 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
     if current == 1:
         _migrate_v1_to_v2(conn)
         _migrate_v2_to_v3(conn)
+        _migrate_v3_to_v4(conn)
         return
     if current == 2:
         _migrate_v2_to_v3(conn)
+        _migrate_v3_to_v4(conn)
+        return
+    if current == 3:
+        _migrate_v3_to_v4(conn)
         return
     has_tables = conn.execute("SELECT count(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0]
     if current != 0 or has_tables:
@@ -204,11 +218,77 @@ def _migrate_v2_to_v3(conn: sqlite3.Connection) -> None:
             conn.execute("ALTER TABLE documents ADD COLUMN source_sha256 TEXT")
         if "parser" not in cols:
             conn.execute("ALTER TABLE documents ADD COLUMN parser TEXT")
-        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        conn.execute("PRAGMA user_version = 3")
         conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
         raise
+
+
+def _migrate_v3_to_v4(conn: sqlite3.Connection) -> None:
+    """Upgrade a v3 SQLite database to add ``external_id`` and relax path uniqueness."""
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute(
+                """
+                CREATE TABLE documents_new (
+                    doc_id                  TEXT PRIMARY KEY,
+                    corpus_id               TEXT NOT NULL REFERENCES corpora(corpus_id),
+                    source_path             TEXT NOT NULL,
+                    external_id             TEXT,
+                    status                  TEXT NOT NULL CHECK (status IN ('active', 'removed')),
+                    current_revision_id     TEXT,
+                    current_config_id       TEXT,
+                    current_embedding_model TEXT,
+                    source_sha256           TEXT,
+                    parser                  TEXT,
+                    updated_at              TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO documents_new (
+                    doc_id, corpus_id, source_path, external_id, status,
+                    current_revision_id, current_config_id, current_embedding_model,
+                    source_sha256, parser, updated_at
+                )
+                SELECT
+                    doc_id, corpus_id, source_path, NULL, status,
+                    current_revision_id, current_config_id, current_embedding_model,
+                    source_sha256, parser, updated_at
+                FROM documents
+                """
+            )
+            conn.execute("DROP TABLE documents")
+            conn.execute("ALTER TABLE documents_new RENAME TO documents")
+            conn.execute(
+                "CREATE INDEX idx_documents_corpus_source_path ON documents(corpus_id, source_path)"
+            )
+            conn.execute(
+                "CREATE UNIQUE INDEX idx_documents_corpus_external_id ON documents(corpus_id, external_id)"
+            )
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+
+
+def normalize_root_key(root_path: Path | str) -> str:
+    """Normalize a local directory path or virtual corpus URI (such as ``gdrive://<id>``)."""
+    raw = str(root_path).strip()
+    if raw.startswith("gdrive://"):
+        folder_id = raw[len("gdrive://") :].strip("/")
+        return f"gdrive://{folder_id}"
+    if raw.startswith("gdrive:/"):
+        folder_id = raw[len("gdrive:/") :].strip("/")
+        return f"gdrive://{folder_id}"
+    return str(Path(root_path).resolve())
 
 
 def ensure_corpus(conn: sqlite3.Connection, corpus: str, root_path: str) -> None:
@@ -218,10 +298,10 @@ def ensure_corpus(conn: sqlite3.Connection, corpus: str, root_path: str) -> None
     )
 
 
-def resolve_corpus(conn: sqlite3.Connection, root_path: Path | None = None) -> CorpusRecord:
+def resolve_corpus(conn: sqlite3.Connection, root_path: Path | str | None = None) -> CorpusRecord:
     """Resolve the single target corpus from SQLite metadata before retrieval."""
     if root_path is not None:
-        resolved_root = str(root_path.resolve())
+        resolved_root = normalize_root_key(root_path)
         corpus_id_val = ids.corpus_id(resolved_root)
         row = conn.execute(
             "SELECT corpus_id, root_path, created_at FROM corpora WHERE corpus_id = ?",
@@ -334,7 +414,7 @@ def list_documents(
         f"""
         SELECT d.doc_id, d.corpus_id, c.root_path, d.source_path, d.status,
                d.current_revision_id, d.current_config_id, d.current_embedding_model,
-               d.source_sha256, d.parser, d.updated_at
+               d.source_sha256, d.parser, d.updated_at, d.external_id
         FROM documents AS d
         JOIN corpora AS c ON c.corpus_id = d.corpus_id
         {where}
@@ -353,7 +433,7 @@ def get_document_record(conn: sqlite3.Connection, doc_id: str) -> DocumentRecord
         """
         SELECT d.doc_id, d.corpus_id, c.root_path, d.source_path, d.status,
                d.current_revision_id, d.current_config_id, d.current_embedding_model,
-               d.source_sha256, d.parser, d.updated_at
+               d.source_sha256, d.parser, d.updated_at, d.external_id
         FROM documents AS d
         JOIN corpora AS c ON c.corpus_id = d.corpus_id
         WHERE d.doc_id = ?
@@ -367,7 +447,7 @@ def get_document(conn: sqlite3.Connection, document: str) -> DocumentState | Non
     row = conn.execute(
         """
         SELECT doc_id, status, current_revision_id, current_config_id,
-               current_embedding_model, source_sha256, parser
+               current_embedding_model, source_sha256, parser, source_path, external_id
         FROM documents
         WHERE doc_id = ?
         """,
@@ -389,6 +469,7 @@ def store_revision(
     embedding_model: str | None = None,
     source_sha256: str | None = None,
     parser: str | None = None,
+    external_id: str | None = None,
 ) -> None:
     """Store a document revision and update active pointers atomically."""
     now = utc_now()
@@ -396,11 +477,11 @@ def store_revision(
     try:
         conn.execute(
             """
-            INSERT INTO documents (doc_id, corpus_id, source_path, status, updated_at)
-            VALUES (?, ?, ?, 'active', ?)
+            INSERT INTO documents (doc_id, corpus_id, source_path, external_id, status, updated_at)
+            VALUES (?, ?, ?, ?, 'active', ?)
             ON CONFLICT (doc_id) DO NOTHING
             """,
-            (document, corpus, source_path, now),
+            (document, corpus, source_path, external_id, now),
         )
         conn.execute(
             """
@@ -416,7 +497,9 @@ def store_revision(
         conn.execute(
             """
             UPDATE documents
-            SET status = 'active',
+            SET source_path = ?,
+                external_id = COALESCE(?, external_id),
+                status = 'active',
                 current_revision_id = ?,
                 current_config_id = ?,
                 current_embedding_model = ?,
@@ -425,7 +508,17 @@ def store_revision(
                 updated_at = ?
             WHERE doc_id = ?
             """,
-            (revision, config.config_id, embedding_model, source_sha256, parser, now, document),
+            (
+                source_path,
+                external_id,
+                revision,
+                config.config_id,
+                embedding_model,
+                source_sha256,
+                parser,
+                now,
+                document,
+            ),
         )
         conn.execute("COMMIT")
     except BaseException:

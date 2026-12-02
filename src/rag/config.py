@@ -26,6 +26,10 @@ DEFAULT_API_HOST = "127.0.0.1"
 DEFAULT_API_PORT = 8000
 DEFAULT_CORS_ORIGINS = ("http://localhost:3000", "http://127.0.0.1:3000")
 DEFAULT_UPLOAD_DIR = Path("data/uploads")
+DEFAULT_GOOGLE_OAUTH_REDIRECT_URI = "http://localhost:3000/api/v1/connectors/gdrive/auth/callback"
+DEFAULT_GOOGLE_OAUTH_FRONTEND_REDIRECT = "http://localhost:3000/knowledge"
+DEFAULT_GOOGLE_OAUTH_TOKEN_PATH = Path("data/gdrive_oauth_token.json")
+DEFAULT_GOOGLE_DRIVE_TIMEOUT = 60.0
 
 
 class ConfigError(Exception):
@@ -428,4 +432,81 @@ class ServerConfig:
             port=resolved_port,
             cors_origins=resolved_origins,
             upload_dir=resolved_upload,
+        )
+
+
+@dataclass(frozen=True)
+class GoogleDriveConfig:
+    """Google OAuth 2.0 and Google Drive v3 API settings."""
+
+    client_id: str = ""
+    client_secret: str = field(default="", repr=False)
+    redirect_uri: str = DEFAULT_GOOGLE_OAUTH_REDIRECT_URI
+    frontend_redirect_url: str = DEFAULT_GOOGLE_OAUTH_FRONTEND_REDIRECT
+    token_path: Path = DEFAULT_GOOGLE_OAUTH_TOKEN_PATH
+    timeout: float = DEFAULT_GOOGLE_DRIVE_TIMEOUT
+
+    def __post_init__(self) -> None:
+        if not self.redirect_uri or not self.redirect_uri.startswith(("http://", "https://")):
+            raise ConfigError("GOOGLE_OAUTH_REDIRECT_URI must start with http:// or https://")
+        if not self.frontend_redirect_url or not self.frontend_redirect_url.startswith(("http://", "https://")):
+            raise ConfigError("GOOGLE_OAUTH_FRONTEND_REDIRECT must start with http:// or https://")
+        if self.timeout <= 0:
+            raise ConfigError("GOOGLE_DRIVE_TIMEOUT must be positive")
+
+    @property
+    def is_configured(self) -> bool:
+        """Return True when both OAuth client ID and client secret are present."""
+        return bool(self.client_id.strip() and self.client_secret.strip())
+
+    def require_configured(self) -> None:
+        """Raise ``ConfigError`` if OAuth client credentials are missing."""
+        if not self.client_id.strip():
+            raise ConfigError("GOOGLE_OAUTH_CLIENT_ID must be set to use Google Drive OAuth")
+        if not self.client_secret.strip():
+            raise ConfigError("GOOGLE_OAUTH_CLIENT_SECRET must be set to use Google Drive OAuth")
+
+    @classmethod
+    def from_env(
+        cls,
+        *,
+        client_id: str | None = None,
+        client_secret: str | None = None,
+        redirect_uri: str | None = None,
+        frontend_redirect_url: str | None = None,
+        token_path: Path | None = None,
+        timeout: float | None = None,
+    ) -> GoogleDriveConfig:
+        resolved_id = (client_id if client_id is not None else (os.getenv("GOOGLE_OAUTH_CLIENT_ID") or "")).strip()
+        resolved_secret = (
+            client_secret if client_secret is not None else (os.getenv("GOOGLE_OAUTH_CLIENT_SECRET") or "")
+        ).strip()
+        resolved_redirect = (
+            redirect_uri
+            if redirect_uri is not None
+            else (os.getenv("GOOGLE_OAUTH_REDIRECT_URI") or DEFAULT_GOOGLE_OAUTH_REDIRECT_URI)
+        ).strip()
+        resolved_frontend = (
+            frontend_redirect_url
+            if frontend_redirect_url is not None
+            else (os.getenv("GOOGLE_OAUTH_FRONTEND_REDIRECT") or DEFAULT_GOOGLE_OAUTH_FRONTEND_REDIRECT)
+        ).strip()
+        raw_token_path = (
+            str(token_path)
+            if token_path is not None
+            else (os.getenv("GOOGLE_OAUTH_TOKEN_PATH") or "").strip()
+        )
+        resolved_token_path = Path(raw_token_path) if raw_token_path else DEFAULT_GOOGLE_OAUTH_TOKEN_PATH
+        resolved_timeout = (
+            timeout
+            if timeout is not None
+            else _parse_float(os.getenv("GOOGLE_DRIVE_TIMEOUT"), DEFAULT_GOOGLE_DRIVE_TIMEOUT, "GOOGLE_DRIVE_TIMEOUT")
+        )
+        return cls(
+            client_id=resolved_id,
+            client_secret=resolved_secret,
+            redirect_uri=resolved_redirect,
+            frontend_redirect_url=resolved_frontend,
+            token_path=resolved_token_path,
+            timeout=resolved_timeout,
         )

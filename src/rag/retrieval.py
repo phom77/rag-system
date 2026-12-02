@@ -68,7 +68,7 @@ def retrieve_chunks(
     *,
     chunk_store: ChunkStore,
     embedder: Embedder,
-    root_path: Path | None = None,
+    root_path: Path | str | None = None,
     k: int = DEFAULT_TOP_K,
     min_score: float | None = None,
 ) -> RetrievalResult:

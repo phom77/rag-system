@@ -238,18 +238,18 @@ class EvalRequest(BaseModel):
     language: str | None = None
 
 
-def _resolve_target_root(db_path: Path, corpus_id: str | None, root: str | None) -> Path | None:
+def _resolve_target_root(db_path: Path, corpus_id: str | None, root: str | None) -> Path | str | None:
     if corpus_id:
         if not db_path.is_file():
             raise storage.CorpusResolutionError(f"database not found: {db_path}")
         conn = storage.connect(db_path)
         try:
             corpus = storage.resolve_corpus_by_id(conn, corpus_id)
-            return Path(corpus.root_path)
+            return corpus.root_path
         finally:
             conn.close()
     if root:
-        return Path(root)
+        return root
     return None
 
 
@@ -510,21 +510,24 @@ def create_app(
         finally:
             conn.close()
 
-        upload_root = srv_cfg.upload_dir.resolve()
-        doc_root = Path(doc.root_path).resolve()
-        try:
-            doc_root.relative_to(upload_root)
-            managed_upload = True
-        except ValueError:
+        if doc.root_path.startswith("gdrive://"):
             managed_upload = False
-        if managed_upload:
-            candidate = (doc_root / doc.source_path).resolve()
+        else:
+            upload_root = srv_cfg.upload_dir.resolve()
+            doc_root = Path(doc.root_path).resolve()
             try:
-                candidate.relative_to(doc_root)
-                if candidate.is_file():
-                    candidate.unlink()
+                doc_root.relative_to(upload_root)
+                managed_upload = True
             except ValueError:
-                pass
+                managed_upload = False
+            if managed_upload:
+                candidate = (doc_root / doc.source_path).resolve()
+                try:
+                    candidate.relative_to(doc_root)
+                    if candidate.is_file():
+                        candidate.unlink()
+                except ValueError:
+                    pass
 
         return DeleteDocumentResponse(doc_id=doc_id, source_path=doc.source_path, status="removed")
 

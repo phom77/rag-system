@@ -78,6 +78,7 @@ services:
       RAG_API_HOST: 0.0.0.0
       RAG_API_PORT: 8000
       RAG_UPLOAD_DIR: /app/data/uploads
+      GOOGLE_OAUTH_TOKEN_PATH: ${GOOGLE_OAUTH_TOKEN_PATH:-/app/data/gdrive_oauth_token.json}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:

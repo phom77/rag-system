@@ -89,7 +89,7 @@ def _add_embedding_args(parser: argparse.ArgumentParser, *, include_batch_size: 
 
 def _add_qa_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"SQLite metadata database (default: {DEFAULT_DB})")
-    parser.add_argument("--root", type=Path, help="ingested directory, required if several corpora exist")
+    parser.add_argument("--root", type=str, help="ingested directory or corpus URI, required if several corpora exist")
     parser.add_argument("--k", type=_positive_int, default=DEFAULT_TOP_K, help=f"number of passages (default: {DEFAULT_TOP_K})")
     parser.add_argument("--min-score", type=float, default=None, help="minimum similarity score threshold")
     _add_opensearch_args(parser)
@@ -176,13 +176,13 @@ def build_parser() -> argparse.ArgumentParser:
     show = sub.add_parser("show", help="list the current passages of an ingested file from OpenSearch")
     show.add_argument("source_path", help="file path relative to the ingested directory")
     show.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"SQLite metadata database (default: {DEFAULT_DB})")
-    show.add_argument("--root", type=Path, help="ingested directory, required if the path exists in several corpora")
+    show.add_argument("--root", type=str, help="ingested directory or corpus URI, required if the path exists in several corpora")
     _add_opensearch_args(show)
 
     search = sub.add_parser("search", help="retrieve top-k matching passages from OpenSearch")
     search.add_argument("query", help="search query text")
     search.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"SQLite metadata database (default: {DEFAULT_DB})")
-    search.add_argument("--root", type=Path, help="ingested directory, required if several corpora exist")
+    search.add_argument("--root", type=str, help="ingested directory or corpus URI, required if several corpora exist")
     search.add_argument("--k", type=_positive_int, default=DEFAULT_TOP_K, help=f"number of passages (default: {DEFAULT_TOP_K})")
     search.add_argument("--min-score", type=float, default=None, help="minimum similarity score threshold")
     _add_opensearch_args(search)
@@ -334,7 +334,7 @@ def _cmd_show(args: argparse.Namespace) -> int:
     try:
         matches = storage.find_documents(conn, args.source_path)
         if args.root is not None:
-            root = str(args.root.resolve())
+            root = storage.normalize_root_key(args.root)
             matches = [m for m in matches if m["root_path"] == root]
         if not matches:
             print(f"error: no active document for {args.source_path}", file=sys.stderr)
@@ -424,7 +424,7 @@ def _print_qa_result(result: QAResult) -> None:
         )
 
 
-def _verify_corpus_exists(db_path: Path, root_path: Path | None) -> storage.CorpusRecord:
+def _verify_corpus_exists(db_path: Path, root_path: Path | str | None) -> storage.CorpusRecord:
     if not db_path.is_file():
         raise storage.CorpusResolutionError(f"database not found: {db_path}")
     conn = storage.connect(db_path)
