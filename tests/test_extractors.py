@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import httpx
-import pytest
 
 from rag.config import DoclingConfig
 from rag.docling_client import DoclingServeClient

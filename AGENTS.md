@@ -1,6 +1,22 @@
 # AGENTS.md
 
-This is the shared contract for the RAG repository. The foundation contains only documentation and metadata. Implement product work within an approved change. The product form, stack, topology, data, and providers are `UNDECIDED`.
+This is the shared contract for the RAG repository. The current product is a single-operator local RAG application consisting of a Python 3.12+ CLI and FastAPI backend (`src/rag/`), SQLite metadata persistence (`data/rag.sqlite3`), an OpenSearch 3.8 kNN chunk store, a Docling Serve multi-format extractor, a single-operator Google Drive OAuth folder ingestion connector (`src/rag/gdrive.py`), OpenAI-compatible embedding/LLM clients, a Next.js 15 / React 19 / TypeScript Web UI (`frontend/`), a Docker Compose stack (`docker-compose.yml`), and a 7-paper 160-query evaluation benchmark (`benchmarks/`). Multi-user auth/ACLs/tenancy, additional cloud connectors/webhooks, hybrid retrieval/reranking, and production hosting remain `UNDECIDED`.
+
+## Repository map and verification commands
+
+- `src/rag/` — Python package (CLI, FastAPI API, ingestion, Docling client, chunking, SQLite storage, OpenSearch store, retrieval, grounded Q&A, evaluation).
+- `tests/` — Pytest suite using in-memory OpenSearch fakes and mocked HTTP transports (plus optional live OpenSearch integration tests).
+- `frontend/` — Next.js 15 / React 19 / TypeScript Web UI (`/chat`, `/knowledge`, `/chunks`, `/search`, `/eval`) with Vitest + MSW tests.
+- `benchmarks/` — Versioned scientific PDF manifest (`papers-7-hard-v1`), 160-query `dataset.jsonl`, and baseline reports.
+- `openspec/specs/` & `openspec/changes/` — Current capability specifications and active/archived OpenSpec changes.
+- `rules/` & `docs/` — Task-specific engineering rules and supporting documentation.
+
+Run non-interactive verification checks after changes:
+
+- `.venv/bin/ruff check src tests`
+- `.venv/bin/pytest -q`
+- `cd frontend && npm run lint && npm run typecheck && npm test`
+- `openspec validate --all --strict`
 
 ## Scope and safety
 

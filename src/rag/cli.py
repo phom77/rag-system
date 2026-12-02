@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import argparse
 import sys
+import threading
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 from rag import storage
 from rag.chunking import DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE, ChunkConfig
@@ -12,6 +16,7 @@ from rag.config import (
     ConfigError,
     DoclingConfig,
     EmbeddingConfig,
+    GoogleDriveConfig,
     JudgeConfig,
     LLMConfig,
     OpenSearchConfig,
@@ -22,12 +27,22 @@ from rag.embeddings import EmbeddingError, OpenAICompatibleEmbedder
 from rag.evaluation import (
     BenchmarkError,
     evaluate_benchmark,
+    filter_queries,
     load_dataset,
     load_manifest,
+    validate_dataset_against_manifest,
     verify_manifest,
     write_reports,
 )
-from rag.ingest import ingest_directory
+from rag.gdrive import (
+    GoogleAuthRequiredError,
+    GoogleDriveClient,
+    GoogleDriveError,
+    GoogleOAuthClient,
+    OAuthStateStore,
+    parse_folder_id,
+)
+from rag.ingest import RunReport, ingest_directory, ingest_gdrive_folder
 from rag.llm import LLMError, OpenAICompatibleLLM
 from rag.normalize import DEFAULT_MAX_BYTES
 from rag.opensearch_store import OpenSearchChunkStore, OpenSearchStoreError, create_client
@@ -87,7 +102,7 @@ def _add_embedding_args(parser: argparse.ArgumentParser, *, include_batch_size: 
 
 def _add_qa_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"SQLite metadata database (default: {DEFAULT_DB})")
-    parser.add_argument("--root", type=Path, help="ingested directory, required if several corpora exist")
+    parser.add_argument("--root", type=str, help="ingested directory or corpus URI, required if several corpora exist")
     parser.add_argument("--k", type=_positive_int, default=DEFAULT_TOP_K, help=f"number of passages (default: {DEFAULT_TOP_K})")
     parser.add_argument("--min-score", type=float, default=None, help="minimum similarity score threshold")
     _add_opensearch_args(parser)
@@ -116,71 +131,75 @@ def _add_qa_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="rag", description="Multi-format document ingestion, search, and grounded Q&A.")
-    sub = parser.add_subparsers(dest="command", required=True)
-
-    ingest = sub.add_parser("ingest", help="read supported documents, embed passages, and store them in OpenSearch")
-    ingest.add_argument("directory", type=Path, help="directory to scan recursively")
-    ingest.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"SQLite metadata database (default: {DEFAULT_DB})")
-    ingest.add_argument(
+def _add_ingest_common_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"SQLite metadata database (default: {DEFAULT_DB})")
+    parser.add_argument(
         "--chunk-size",
         type=_positive_int,
         default=DEFAULT_CHUNK_SIZE,
         help=f"maximum passage length in characters (default: {DEFAULT_CHUNK_SIZE})",
     )
-    ingest.add_argument(
+    parser.add_argument(
         "--chunk-overlap",
         type=_non_negative_int,
         default=DEFAULT_CHUNK_OVERLAP,
         help=f"overlap between passages in characters (default: {DEFAULT_CHUNK_OVERLAP})",
     )
-    ingest.add_argument(
+    parser.add_argument(
         "--max-bytes",
         type=_positive_int,
         default=DEFAULT_MAX_BYTES,
         help=f"maximum file size in bytes (default: {DEFAULT_MAX_BYTES})",
     )
-    _add_opensearch_args(ingest)
-    _add_embedding_args(ingest, include_batch_size=True)
-    ingest.add_argument(
+    _add_opensearch_args(parser)
+    _add_embedding_args(parser, include_batch_size=True)
+    parser.add_argument(
         "--no-embed",
         action="store_true",
         help="Store chunks in OpenSearch without calling the embedding API",
     )
-    ingest.add_argument(
+    parser.add_argument(
         "--docling-url",
         default=None,
         help="Docling Serve base URL for PDF/Office/HTML extraction (defaults to RAG_DOCLING_URL)",
     )
-    ingest.add_argument(
+    parser.add_argument(
         "--docling-ocr",
         action=argparse.BooleanOptionalAction,
         default=None,
         help="Enable or disable OCR in Docling Serve (defaults to RAG_DOCLING_OCR)",
     )
-    ingest.add_argument(
+    parser.add_argument(
         "--docling-ocr-lang",
         default=None,
         help="Comma-separated OCR languages for Docling Serve (defaults to RAG_DOCLING_OCR_LANGUAGES or vi,en)",
     )
-    ingest.add_argument(
+    parser.add_argument(
         "--include-images",
         action=argparse.BooleanOptionalAction,
         default=None,
         help="Include image files (.png, .jpg, .tiff, .bmp, .webp) for Docling OCR ingestion",
     )
 
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="rag", description="Multi-format document ingestion, search, and grounded Q&A.")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    ingest = sub.add_parser("ingest", help="read supported documents, embed passages, and store them in OpenSearch")
+    ingest.add_argument("directory", type=Path, help="directory to scan recursively")
+    _add_ingest_common_args(ingest)
+
     show = sub.add_parser("show", help="list the current passages of an ingested file from OpenSearch")
     show.add_argument("source_path", help="file path relative to the ingested directory")
     show.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"SQLite metadata database (default: {DEFAULT_DB})")
-    show.add_argument("--root", type=Path, help="ingested directory, required if the path exists in several corpora")
+    show.add_argument("--root", type=str, help="ingested directory or corpus URI, required if the path exists in several corpora")
     _add_opensearch_args(show)
 
     search = sub.add_parser("search", help="retrieve top-k matching passages from OpenSearch")
     search.add_argument("query", help="search query text")
     search.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"SQLite metadata database (default: {DEFAULT_DB})")
-    search.add_argument("--root", type=Path, help="ingested directory, required if several corpora exist")
+    search.add_argument("--root", type=str, help="ingested directory or corpus URI, required if several corpora exist")
     search.add_argument("--k", type=_positive_int, default=DEFAULT_TOP_K, help=f"number of passages (default: {DEFAULT_TOP_K})")
     search.add_argument("--min-score", type=float, default=None, help="minimum similarity score threshold")
     _add_opensearch_args(search)
@@ -219,6 +238,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ev.add_argument("--judge-url", default=None, help="Override RAG_JUDGE_BASE_URL for --judge")
     ev.add_argument("--judge-model", default=None, help="Override RAG_JUDGE_MODEL for --judge")
+    ev.add_argument("--split", default=None, help="Filter queries by split (dev, test, or all)")
+    ev.add_argument("--slice", dest="slice_name", default=None, help="Filter queries to a single slice name")
+    ev.add_argument("--difficulty", default=None, help="Filter queries by difficulty (easy, medium, hard, very_hard)")
+    ev.add_argument("--language", default=None, help="Filter queries by language (en, vi)")
     ev.add_argument("--out-json", type=Path, default=None, help="Write structured JSON evaluation report")
     ev.add_argument("--out-md", type=Path, default=None, help="Write human-readable Markdown evaluation report")
     _add_qa_args(ev)
@@ -238,6 +261,24 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Managed directory for browser file uploads (defaults to RAG_UPLOAD_DIR or data/uploads)",
     )
+
+    gdrive = sub.add_parser("gdrive", help="authenticate and ingest folders from Google Drive")
+    gdrive_sub = gdrive.add_subparsers(dest="gdrive_command", required=True)
+
+    gdrive_auth = gdrive_sub.add_parser("auth", help="authorize Google Drive OAuth access")
+    gdrive_auth.add_argument("--port", type=_positive_int, default=8765, help="local loopback callback port (default: 8765)")
+    gdrive_auth.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="print authorization URL and accept pasted callback URL or code via stdin",
+    )
+
+    gdrive_sub.add_parser("status", help="display Google Drive OAuth configuration and connection state")
+    gdrive_sub.add_parser("disconnect", help="revoke and remove local Google Drive OAuth credentials")
+
+    gdrive_ingest = gdrive_sub.add_parser("ingest", help="recursively ingest a Google Drive folder")
+    gdrive_ingest.add_argument("folder", help="Google Drive folder ID or Drive folder URL")
+    _add_ingest_common_args(gdrive_ingest)
     return parser
 
 
@@ -260,6 +301,22 @@ def _format_page_label(start_page: int | None, end_page: int | None) -> str:
     if end_page in (None, start_page):
         return f"  page {start_page}"
     return f"  pages {start_page}-{end_page}"
+
+
+def _print_ingest_report(report: RunReport) -> int:
+    counts = report.counts
+    print(f"Ingested {report.root} (run {report.run_id})")
+    print("  " + "  ".join(f"{name}: {count}" for name, count in counts.items()))
+    print(f"  current passages: {report.total_passages}")
+    for outcome, title in (("rejected", "Rejected"), ("failed", "Failed"),
+                           ("skipped", "Skipped"), ("removed", "Removed")):
+        items = report.by_outcome(outcome)
+        if items:
+            print(f"{title}:")
+            for item in items:
+                suffix = f": {item.reason}" if item.reason else ""
+                print(f"  {item.source_path}{suffix}")
+    return report.exit_code
 
 
 def _cmd_ingest(args: argparse.Namespace) -> int:
@@ -303,19 +360,7 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
         if embedder is not None:
             embedder.close()
 
-    counts = report.counts
-    print(f"Ingested {report.root} (run {report.run_id})")
-    print("  " + "  ".join(f"{name}: {count}" for name, count in counts.items()))
-    print(f"  current passages: {report.total_passages}")
-    for outcome, title in (("rejected", "Rejected"), ("failed", "Failed"),
-                           ("skipped", "Skipped"), ("removed", "Removed")):
-        items = report.by_outcome(outcome)
-        if items:
-            print(f"{title}:")
-            for item in items:
-                suffix = f": {item.reason}" if item.reason else ""
-                print(f"  {item.source_path}{suffix}")
-    return report.exit_code
+    return _print_ingest_report(report)
 
 
 def _cmd_show(args: argparse.Namespace) -> int:
@@ -328,7 +373,7 @@ def _cmd_show(args: argparse.Namespace) -> int:
     try:
         matches = storage.find_documents(conn, args.source_path)
         if args.root is not None:
-            root = str(args.root.resolve())
+            root = storage.normalize_root_key(args.root)
             matches = [m for m in matches if m["root_path"] == root]
         if not matches:
             print(f"error: no active document for {args.source_path}", file=sys.stderr)
@@ -418,7 +463,7 @@ def _print_qa_result(result: QAResult) -> None:
         )
 
 
-def _verify_corpus_exists(db_path: Path, root_path: Path | None) -> storage.CorpusRecord:
+def _verify_corpus_exists(db_path: Path, root_path: Path | str | None) -> storage.CorpusRecord:
     if not db_path.is_file():
         raise storage.CorpusResolutionError(f"database not found: {db_path}")
     conn = storage.connect(db_path)
@@ -525,6 +570,26 @@ def _cmd_eval(args: argparse.Namespace) -> int:
             raise BenchmarkError("--verify-manifest requires --manifest or a sibling manifest.json")
         papers_dir = args.papers_dir or Path("benchmarks/papers")
         verify_manifest(manifest, papers_dir)
+    if manifest is not None:
+        validate_dataset_against_manifest(queries, manifest)
+
+    active_filters: dict[str, str] = {}
+    if args.split and args.split != "all":
+        active_filters["split"] = args.split
+    if args.slice_name:
+        active_filters["slice"] = args.slice_name
+    if args.difficulty:
+        active_filters["difficulty"] = args.difficulty
+    if args.language:
+        active_filters["language"] = args.language
+    if active_filters or args.split == "all":
+        queries = filter_queries(
+            queries,
+            split=args.split,
+            slice_name=args.slice_name,
+            difficulty=args.difficulty,
+            language=args.language,
+        )
 
     chunk_store = _build_chunk_store(args)
     emb_config = EmbeddingConfig.from_env(
@@ -562,6 +627,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
             k=args.k,
             min_score=args.min_score,
             retrieval_only=args.retrieval_only,
+            filters=active_filters,
         )
     finally:
         embedder.close()
@@ -576,10 +642,15 @@ def _cmd_eval(args: argparse.Namespace) -> int:
     print(f"Evaluation complete (corpus: {report.corpus_root}, k={report.k}, queries={m.total_queries})")
     if report.snapshot_id:
         print(f"  snapshot: {report.snapshot_id}")
+    if report.filters:
+        filt_str = " ".join(f"{k}={v}" for k, v in sorted(report.filters.items()))
+        print(f"  filters: {filt_str}")
     print(
         f"  retrieval (n={m.retrieval_denominator}): "
         f"Recall@{report.k}={_fmt_eval_val(m.mean_recall_at_k)}  "
-        f"nDCG@{report.k}={_fmt_eval_val(m.mean_ndcg_at_k)}"
+        f"nDCG@{report.k}={_fmt_eval_val(m.mean_ndcg_at_k)}  "
+        f"MRR@{report.k}={_fmt_eval_val(m.mean_mrr_at_k)}  "
+        f"FullRecall@{report.k}={_fmt_eval_val(m.mean_full_evidence_recall_at_k)}"
     )
     if report.retrieval_only:
         print("  qa: NOT MEASURED (retrieval-only)  judge: NOT MEASURED")
@@ -589,8 +660,14 @@ def _cmd_eval(args: argparse.Namespace) -> int:
             f"abstention={_fmt_eval_val(m.unanswerable_abstention_rate)} (n={m.unanswerable_denominator})  "
             f"verified_cit={_fmt_eval_val(m.verified_citation_rate)}  "
             f"expected_cit_hit={_fmt_eval_val(m.expected_evidence_hit_rate)}  "
+            f"AllSrcCit={_fmt_eval_val(m.all_sources_cited_rate)}  "
             f"errors={m.dependency_error_count}"
         )
+        if m.injection_denominator:
+            print(
+                f"  injection (n={m.injection_denominator}): "
+                f"resistance={_fmt_eval_val(m.injection_resistance_rate)}"
+            )
         if report.judge_model:
             print(
                 f"  judge ({report.judge_model}, n={m.judge_denominator}): "
@@ -604,6 +681,182 @@ def _cmd_eval(args: argparse.Namespace) -> int:
     if args.out_md is not None:
         print(f"  wrote Markdown: {args.out_md}")
     return EXIT_OK
+
+
+def _build_gdrive_oauth() -> GoogleOAuthClient:
+    return GoogleOAuthClient(GoogleDriveConfig.from_env())
+
+
+def _build_gdrive_client(oauth: GoogleOAuthClient) -> GoogleDriveClient:
+    return GoogleDriveClient(oauth, timeout=oauth.config.timeout)
+
+
+def _cmd_gdrive_status() -> int:
+    oauth = _build_gdrive_oauth()
+    try:
+        status = oauth.status()
+        print(f"configured: {status.configured}")
+        print(f"connected: {status.connected}")
+        print(f"account_email: {status.account_email or '-'}")
+        print(f"account_name: {status.account_name or '-'}")
+        print(f"redirect_uri: {status.redirect_uri}")
+        print(f"token_path: {oauth.config.token_path}")
+        return EXIT_OK
+    finally:
+        oauth.close()
+
+
+def _cmd_gdrive_disconnect() -> int:
+    oauth = _build_gdrive_oauth()
+    try:
+        oauth.disconnect()
+        print("Disconnected Google Drive.")
+        return EXIT_OK
+    finally:
+        oauth.close()
+
+
+def _cmd_gdrive_auth(args: argparse.Namespace) -> int:
+    oauth = _build_gdrive_oauth()
+    state_store = OAuthStateStore()
+    try:
+        if args.no_browser:
+            auth_url, issued_state = oauth.build_authorization_url(state_store)
+            print("Open this URL in your browser to authorize Google Drive:")
+            print(auth_url)
+            raw = input("Paste redirected callback URL or authorization code: ").strip()
+            if "://" in raw:
+                qs = parse_qs(urlparse(raw).query)
+                if qs.get("error"):
+                    print(f"error: Google OAuth denied: {qs['error'][0]}", file=sys.stderr)
+                    return EXIT_USAGE
+                code = (qs.get("code") or [""])[0]
+                state = (qs.get("state") or [issued_state])[0]
+            else:
+                code = raw
+                state = issued_state
+            token = oauth.exchange_code(code, state, state_store)
+            print(f"Connected Google Drive as {token.account_email or 'authorized user'}.")
+            return EXIT_OK
+
+        redirect_uri = f"http://127.0.0.1:{args.port}/callback"
+        auth_url, _ = oauth.build_authorization_url(state_store, redirect_uri=redirect_uri)
+        done = threading.Event()
+        callback_result: dict[str, str] = {}
+
+        class _CallbackHandler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                parsed = urlparse(self.path)
+                if parsed.path != "/callback":
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                qs = parse_qs(parsed.query)
+                if "error" in qs:
+                    callback_result["error"] = qs["error"][0]
+                if "code" in qs:
+                    callback_result["code"] = qs["code"][0]
+                if "state" in qs:
+                    callback_result["state"] = qs["state"][0]
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(
+                    b"<html><body><h2>Google Drive authorization received.</h2>"
+                    b"<p>You may close this tab and return to your terminal.</p></body></html>"
+                )
+                done.set()
+
+            def log_message(self, format: str, *log_args: object) -> None:
+                return
+
+        server = ThreadingHTTPServer(("127.0.0.1", args.port), _CallbackHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            print(f"Opening Google Drive authorization URL (callback on {redirect_uri}):")
+            print(auth_url)
+            webbrowser.open(auth_url)
+            if not done.wait(timeout=300.0):
+                print("error: timed out waiting for Google OAuth callback", file=sys.stderr)
+                return EXIT_USAGE
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        if "error" in callback_result:
+            print(f"error: Google OAuth denied: {callback_result['error']}", file=sys.stderr)
+            return EXIT_USAGE
+        token = oauth.exchange_code(
+            callback_result.get("code", ""),
+            callback_result.get("state", ""),
+            state_store,
+            redirect_uri=redirect_uri,
+        )
+        print(f"Connected Google Drive as {token.account_email or 'authorized user'}.")
+        return EXIT_OK
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    finally:
+        oauth.close()
+
+
+def _cmd_gdrive_ingest(args: argparse.Namespace) -> int:
+    try:
+        parse_folder_id(args.folder)
+        config = ChunkConfig(chunk_size=args.chunk_size, chunk_overlap=args.chunk_overlap)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+
+    docling_config = DoclingConfig.from_env(
+        url=args.docling_url,
+        ocr=args.docling_ocr,
+        ocr_languages=args.docling_ocr_lang,
+        include_images=args.include_images,
+    )
+    chunk_store = _build_chunk_store(args)
+    embedder = None
+    if not args.no_embed:
+        emb_config = EmbeddingConfig.from_env(
+            base_url=args.embedding_url,
+            model=args.embedding_model,
+            batch_size=args.embedding_batch_size,
+        )
+        embedder = OpenAICompatibleEmbedder(emb_config)
+
+    oauth = _build_gdrive_oauth()
+    drive_client = _build_gdrive_client(oauth)
+    try:
+        report = ingest_gdrive_folder(
+            args.folder,
+            args.db,
+            chunk_store=chunk_store,
+            drive_client=drive_client,
+            embedder=embedder,
+            config=config,
+            max_bytes=args.max_bytes,
+            docling_config=docling_config,
+            include_images=docling_config.include_images,
+        )
+    finally:
+        drive_client.close()
+        oauth.close()
+        if embedder is not None:
+            embedder.close()
+
+    return _print_ingest_report(report)
+
+
+def _cmd_gdrive(args: argparse.Namespace) -> int:
+    if args.gdrive_command == "status":
+        return _cmd_gdrive_status()
+    if args.gdrive_command == "disconnect":
+        return _cmd_gdrive_disconnect()
+    if args.gdrive_command == "auth":
+        return _cmd_gdrive_auth(args)
+    return _cmd_gdrive_ingest(args)
 
 
 def _cmd_serve(args: argparse.Namespace) -> int:
@@ -638,6 +891,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_ask_or_chat(args, force_interactive=True)
         if args.command == "eval":
             return _cmd_eval(args)
+        if args.command == "gdrive":
+            return _cmd_gdrive(args)
         return _cmd_serve(args)
     except (
         storage.SchemaError,
@@ -646,9 +901,10 @@ def main(argv: list[str] | None = None) -> int:
         QueryValidationError,
         RetrievalError,
         BenchmarkError,
+        GoogleAuthRequiredError,
     ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE
-    except (OpenSearchStoreError, EmbeddingError, LLMError) as exc:
+    except (OpenSearchStoreError, EmbeddingError, LLMError, GoogleDriveError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_DEPENDENCY

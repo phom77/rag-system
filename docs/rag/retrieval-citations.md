@@ -1,6 +1,6 @@
 # Retrieval and citations
 
-Retrieval unit, indexing, ranking, top-k, reranking, context limits, and citation format — UNDECIDED.
+Baseline implemented with `corpus_id` + `is_current=true` scoped OpenSearch kNN retrieval and verified `[C1]` source/revision/page/line citations; see `vector-retrieval` and `grounded-question-answering` in [openspec/specs/](../../openspec/specs/). Hybrid lexical+kNN retrieval, reranking, and multi-user ACL filtering remain `UNDECIDED`.
 
 - Establish access scope before retrieval using an authenticated identity or an approved public-source policy. Document where filtering is enforced and test the path through the index, reranker, cache, and resolver. Preserve lineage throughout.
 - Record the query flow, unit of relevance, deduplication, freshness, authorization, and fallback behavior. Compare retrieval strategies on representative corpora and queries using the [evaluation plan](evaluation-plan.md).

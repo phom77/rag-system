@@ -9,10 +9,11 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from rag import storage
@@ -21,6 +22,7 @@ from rag.config import (
     ConfigError,
     DoclingConfig,
     EmbeddingConfig,
+    GoogleDriveConfig,
     JudgeConfig,
     LLMConfig,
     OpenSearchConfig,
@@ -32,16 +34,26 @@ from rag.embeddings import Embedder, EmbeddingError, OpenAICompatibleEmbedder
 from rag.evaluation import (
     BenchmarkError,
     evaluate_benchmark,
+    filter_queries,
     format_report_json,
     load_dataset,
     load_manifest,
+    validate_dataset_against_manifest,
     verify_manifest,
 )
-from rag.ingest import OUTCOMES, FileResult, ingest_directory
+from rag.gdrive import (
+    GoogleAuthRequiredError,
+    GoogleDriveAPIError,
+    GoogleDriveClient,
+    GoogleDriveError,
+    GoogleOAuthClient,
+    OAuthStateStore,
+    parse_folder_id,
+)
+from rag.ingest import OUTCOMES, FileResult, RunReport, ingest_directory, ingest_gdrive_folder
 from rag.llm import ChatLLM, LLMError, OpenAICompatibleLLM
 from rag.normalize import DEFAULT_MAX_BYTES
 from rag.opensearch_store import ChunkStore, OpenSearchChunkStore, OpenSearchStoreError, create_client
-from rag.qa import answer_question
 from rag.retrieval import DEFAULT_TOP_K, QueryValidationError, RetrievalError, retrieve_chunks
 
 _SAFE_SLUG = re.compile(r"[^A-Za-z0-9._-]+")
@@ -79,6 +91,7 @@ class DocumentItem(BaseModel):
     source_sha256: str | None
     parser: str | None
     updated_at: str
+    external_id: str | None = None
 
 
 class DocumentsPageResponse(BaseModel):
@@ -140,6 +153,47 @@ class IngestResponse(BaseModel):
     counts: dict[str, int]
     total_passages: int
     files: list[IngestFileOutcome]
+
+
+class GoogleDriveAuthStatusResponse(BaseModel):
+    configured: bool
+    connected: bool
+    account_email: str | None = None
+    account_name: str | None = None
+    redirect_uri: str
+    scopes: list[str]
+
+
+class GoogleDriveAuthStartResponse(BaseModel):
+    auth_url: str
+    state: str
+
+
+class GoogleDriveDisconnectResponse(BaseModel):
+    disconnected: bool
+
+
+class GoogleDriveFolderItem(BaseModel):
+    id: str
+    name: str
+    modified_time: str | None = None
+
+
+class GoogleDriveFoldersResponse(BaseModel):
+    items: list[GoogleDriveFolderItem]
+    next_page_token: str | None = None
+
+
+class IngestGoogleDriveRequest(BaseModel):
+    folder_id: str
+    chunk_size: int = Field(default=DEFAULT_CHUNK_SIZE, ge=1)
+    chunk_overlap: int = Field(default=DEFAULT_CHUNK_OVERLAP, ge=0)
+    max_bytes: int = Field(default=DEFAULT_MAX_BYTES, ge=1)
+    no_embed: bool = False
+    embedding_model: str | None = None
+    docling_ocr: bool | None = None
+    docling_ocr_lang: str | None = None
+    include_images: bool | None = None
 
 
 class SearchRequest(BaseModel):
@@ -231,20 +285,24 @@ class EvalRequest(BaseModel):
     embedding_model: str | None = None
     llm_model: str | None = None
     judge_model: str | None = None
+    split: str | None = None
+    slice: str | None = None
+    difficulty: str | None = None
+    language: str | None = None
 
 
-def _resolve_target_root(db_path: Path, corpus_id: str | None, root: str | None) -> Path | None:
+def _resolve_target_root(db_path: Path, corpus_id: str | None, root: str | None) -> Path | str | None:
     if corpus_id:
         if not db_path.is_file():
             raise storage.CorpusResolutionError(f"database not found: {db_path}")
         conn = storage.connect(db_path)
         try:
             corpus = storage.resolve_corpus_by_id(conn, corpus_id)
-            return Path(corpus.root_path)
+            return corpus.root_path
         finally:
             conn.close()
     if root:
-        return Path(root)
+        return root
     return None
 
 
@@ -284,6 +342,37 @@ def _default_docling_client(cfg: DoclingConfig) -> DoclingServeClient:
     return DoclingServeClient(cfg)
 
 
+def _default_gdrive_oauth() -> GoogleOAuthClient:
+    return GoogleOAuthClient(GoogleDriveConfig.from_env())
+
+
+def _default_gdrive_client(oauth: GoogleOAuthClient) -> GoogleDriveClient:
+    return GoogleDriveClient(oauth, timeout=oauth.config.timeout)
+
+
+def _append_query_params(url: str, params: dict[str, str]) -> str:
+    sep = "&" if "?" in url else "?"
+    return f"{url}{sep}{urlencode(params)}"
+
+
+def _ingest_report_to_response(report: RunReport) -> IngestResponse:
+    return IngestResponse(
+        root=str(report.root),
+        run_id=report.run_id,
+        counts=report.counts,
+        total_passages=report.total_passages,
+        files=[
+            IngestFileOutcome(
+                source_path=r.source_path,
+                outcome=r.outcome,
+                reason=r.reason,
+                passages=r.passages,
+            )
+            for r in report.results
+        ],
+    )
+
+
 def _close_if_supported(stack: ExitStack, obj: object | None) -> None:
     close_fn = getattr(obj, "close", None)
     if callable(close_fn):
@@ -317,6 +406,7 @@ def _doc_to_model(doc: storage.DocumentRecord) -> DocumentItem:
         source_sha256=doc.source_sha256,
         parser=doc.parser,
         updated_at=doc.updated_at,
+        external_id=doc.external_id,
     )
 
 
@@ -329,6 +419,8 @@ def create_app(
     llm_factory: Callable[[str | None, float | None, int | None], ChatLLM] | None = None,
     judge_llm_factory: Callable[[str | None], ChatLLM] | None = None,
     docling_client_factory: Callable[[DoclingConfig], DoclingServeClient] | None = None,
+    gdrive_oauth_factory: Callable[[], GoogleOAuthClient] | None = None,
+    gdrive_client_factory: Callable[[GoogleOAuthClient], GoogleDriveClient] | None = None,
 ) -> FastAPI:
     """Build the FastAPI application with optional dependency overrides for testing."""
     srv_cfg = server_config or ServerConfig.from_env()
@@ -337,6 +429,9 @@ def create_app(
     llm_fn = llm_factory or _default_llm
     judge_fn = judge_llm_factory or _default_judge_llm
     docling_fn = docling_client_factory or _default_docling_client
+    gdrive_oauth_fn = gdrive_oauth_factory or _default_gdrive_oauth
+    gdrive_client_fn = gdrive_client_factory or _default_gdrive_client
+    gdrive_state_store = OAuthStateStore()
 
     app = FastAPI(title="RAG API", version="0.1.0")
     app.add_middleware(
@@ -357,11 +452,17 @@ def create_app(
     def _handle_bad_request(_request: Request, exc: Exception) -> JSONResponse:
         return JSONResponse(status_code=400, content={"detail": str(exc)})
 
+    @app.exception_handler(GoogleAuthRequiredError)
+    def _handle_google_auth_required(_request: Request, exc: Exception) -> JSONResponse:
+        return JSONResponse(status_code=401, content={"detail": str(exc)})
+
     @app.exception_handler(OpenSearchStoreError)
     @app.exception_handler(EmbeddingError)
     @app.exception_handler(LLMError)
     @app.exception_handler(DoclingServiceUnavailableError)
     @app.exception_handler(DoclingConversionError)
+    @app.exception_handler(GoogleDriveAPIError)
+    @app.exception_handler(GoogleDriveError)
     def _handle_dependency_error(_request: Request, exc: Exception) -> JSONResponse:
         return JSONResponse(status_code=503, content={"detail": str(exc)})
 
@@ -505,21 +606,24 @@ def create_app(
         finally:
             conn.close()
 
-        upload_root = srv_cfg.upload_dir.resolve()
-        doc_root = Path(doc.root_path).resolve()
-        try:
-            doc_root.relative_to(upload_root)
-            managed_upload = True
-        except ValueError:
+        if doc.root_path.startswith("gdrive://"):
             managed_upload = False
-        if managed_upload:
-            candidate = (doc_root / doc.source_path).resolve()
+        else:
+            upload_root = srv_cfg.upload_dir.resolve()
+            doc_root = Path(doc.root_path).resolve()
             try:
-                candidate.relative_to(doc_root)
-                if candidate.is_file():
-                    candidate.unlink()
+                doc_root.relative_to(upload_root)
+                managed_upload = True
             except ValueError:
-                pass
+                managed_upload = False
+            if managed_upload:
+                candidate = (doc_root / doc.source_path).resolve()
+                try:
+                    candidate.relative_to(doc_root)
+                    if candidate.is_file():
+                        candidate.unlink()
+                except ValueError:
+                    pass
 
         return DeleteDocumentResponse(doc_id=doc_id, source_path=doc.source_path, status="removed")
 
@@ -553,21 +657,125 @@ def create_app(
                 include_images=docling_cfg.include_images,
             )
 
-        return IngestResponse(
-            root=str(report.root),
-            run_id=report.run_id,
-            counts=report.counts,
-            total_passages=report.total_passages,
-            files=[
-                IngestFileOutcome(
-                    source_path=r.source_path,
-                    outcome=r.outcome,
-                    reason=r.reason,
-                    passages=r.passages,
-                )
-                for r in report.results
-            ],
+        return _ingest_report_to_response(report)
+
+    @app.get("/api/v1/connectors/gdrive/auth/status", response_model=GoogleDriveAuthStatusResponse)
+    def gdrive_auth_status() -> GoogleDriveAuthStatusResponse:
+        with ExitStack() as stack:
+            oauth = gdrive_oauth_fn()
+            _close_if_supported(stack, oauth)
+            status = oauth.status()
+        return GoogleDriveAuthStatusResponse(
+            configured=status.configured,
+            connected=status.connected,
+            account_email=status.account_email,
+            account_name=status.account_name,
+            redirect_uri=status.redirect_uri,
+            scopes=list(status.scopes),
         )
+
+    @app.post("/api/v1/connectors/gdrive/auth/start", response_model=GoogleDriveAuthStartResponse)
+    def gdrive_auth_start() -> GoogleDriveAuthStartResponse:
+        with ExitStack() as stack:
+            oauth = gdrive_oauth_fn()
+            _close_if_supported(stack, oauth)
+            auth_url, state = oauth.build_authorization_url(gdrive_state_store)
+        return GoogleDriveAuthStartResponse(auth_url=auth_url, state=state)
+
+    @app.get("/api/v1/connectors/gdrive/auth/callback")
+    def gdrive_auth_callback(
+        code: str | None = None,
+        state: str | None = None,
+        error: str | None = None,
+    ) -> RedirectResponse:
+        with ExitStack() as stack:
+            oauth = gdrive_oauth_fn()
+            _close_if_supported(stack, oauth)
+            frontend_url = oauth.config.frontend_redirect_url
+
+            if error:
+                if state:
+                    gdrive_state_store.consume(state)
+                safe_reason = re.sub(r"[^A-Za-z0-9_.-]+", "_", error.strip())[:64] or "oauth_denied"
+                target = _append_query_params(frontend_url, {"gdrive_auth": "error", "reason": safe_reason})
+                return RedirectResponse(url=target, status_code=302)
+
+            if not code or not state:
+                raise HTTPException(status_code=400, detail="missing OAuth code or state")
+
+            try:
+                oauth.exchange_code(code, state, gdrive_state_store)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except GoogleDriveError:
+                target = _append_query_params(
+                    frontend_url,
+                    {"gdrive_auth": "error", "reason": "token_exchange_failed"},
+                )
+                return RedirectResponse(url=target, status_code=302)
+
+        return RedirectResponse(url=_append_query_params(frontend_url, {"gdrive_auth": "connected"}), status_code=302)
+
+    @app.post("/api/v1/connectors/gdrive/auth/disconnect", response_model=GoogleDriveDisconnectResponse)
+    def gdrive_auth_disconnect() -> GoogleDriveDisconnectResponse:
+        with ExitStack() as stack:
+            oauth = gdrive_oauth_fn()
+            _close_if_supported(stack, oauth)
+            oauth.disconnect()
+        return GoogleDriveDisconnectResponse(disconnected=True)
+
+    @app.get("/api/v1/connectors/gdrive/folders", response_model=GoogleDriveFoldersResponse)
+    def gdrive_list_folders(
+        parent_id: str | None = None,
+        query: str | None = None,
+        page_token: str | None = None,
+    ) -> GoogleDriveFoldersResponse:
+        with ExitStack() as stack:
+            oauth = gdrive_oauth_fn()
+            _close_if_supported(stack, oauth)
+            drive = gdrive_client_fn(oauth)
+            _close_if_supported(stack, drive)
+            items, next_token = drive.list_folders(parent_id=parent_id, query=query, page_token=page_token)
+        return GoogleDriveFoldersResponse(
+            items=[
+                GoogleDriveFolderItem(id=item.id, name=item.name, modified_time=item.modified_time)
+                for item in items
+            ],
+            next_page_token=next_token,
+        )
+
+    @app.post("/api/v1/ingest/gdrive", response_model=IngestResponse)
+    def ingest_gdrive_endpoint(body: IngestGoogleDriveRequest) -> IngestResponse:
+        parse_folder_id(body.folder_id)
+        chunk_cfg = ChunkConfig(chunk_size=body.chunk_size, chunk_overlap=body.chunk_overlap)
+        docling_cfg = DoclingConfig.from_env(
+            ocr=body.docling_ocr,
+            ocr_languages=body.docling_ocr_lang,
+            include_images=body.include_images,
+        )
+        store = store_fn()
+        with ExitStack() as stack:
+            oauth = gdrive_oauth_fn()
+            _close_if_supported(stack, oauth)
+            drive = gdrive_client_fn(oauth)
+            _close_if_supported(stack, drive)
+            embedder = None if body.no_embed else emb_fn(body.embedding_model)
+            _close_if_supported(stack, embedder)
+            d_client = docling_fn(docling_cfg)
+            _close_if_supported(stack, d_client)
+            report = ingest_gdrive_folder(
+                body.folder_id,
+                db_path,
+                chunk_store=store,
+                drive_client=drive,
+                embedder=embedder,
+                config=chunk_cfg,
+                max_bytes=body.max_bytes,
+                docling_client=d_client,
+                docling_config=docling_cfg,
+                include_images=docling_cfg.include_images,
+            )
+        return _ingest_report_to_response(report)
 
     @app.post("/api/v1/ingest/upload", response_model=IngestResponse)
     def ingest_upload_endpoint(
@@ -805,6 +1013,26 @@ def create_app(
             if manifest is None:
                 raise BenchmarkError("verify_manifest=True requires manifest_path or a sibling manifest.json")
             verify_manifest(manifest, Path(body.papers_dir or "benchmarks/papers"))
+        if manifest is not None:
+            validate_dataset_against_manifest(queries, manifest)
+
+        active_filters: dict[str, str] = {}
+        if body.split and body.split != "all":
+            active_filters["split"] = body.split
+        if body.slice:
+            active_filters["slice"] = body.slice
+        if body.difficulty:
+            active_filters["difficulty"] = body.difficulty
+        if body.language:
+            active_filters["language"] = body.language
+        if active_filters or body.split == "all":
+            queries = filter_queries(
+                queries,
+                split=body.split,
+                slice_name=body.slice,
+                difficulty=body.difficulty,
+                language=body.language,
+            )
 
         target_root = _resolve_target_root(db_path, body.corpus_id, body.root)
         store = store_fn()
@@ -832,6 +1060,7 @@ def create_app(
                 k=body.k,
                 min_score=body.min_score,
                 retrieval_only=body.retrieval_only,
+                filters=active_filters,
             )
         return json.loads(format_report_json(report))
 

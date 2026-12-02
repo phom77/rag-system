@@ -7,10 +7,9 @@ import sqlite3
 import subprocess
 import sys
 
+from conftest import SAMPLE_CORPUS, FakeChunkStore, FakeEmbedder
 from rag import cli
 from rag.llm import LLMError
-
-from conftest import SAMPLE_CORPUS, FakeChunkStore, FakeEmbedder
 
 
 def _run_cli(*args: str) -> subprocess.CompletedProcess[str]:
@@ -274,6 +273,7 @@ def test_cli_multi_format_ingest_skips_unchanged_pdf_and_formats_page_citations(
     write, db_path, monkeypatch, capsys
 ):
     import httpx
+
     from rag import ingest as ingest_mod
     from rag.docling_client import DoclingServeClient
 
@@ -366,7 +366,9 @@ def test_cli_eval_retrieval_only_full_qa_with_judge_and_manifest_mismatch(
     tmp_path, db_path, monkeypatch, capsys
 ):
     import hashlib
+
     import httpx
+
     from rag import ingest as ingest_mod
     from rag.docling_client import DoclingServeClient
 
@@ -531,8 +533,52 @@ def test_cli_eval_retrieval_only_full_qa_with_judge_and_manifest_mismatch(
     assert "answerable_coverage=1.0000" in full_out
     assert "abstention=1.0000" in full_out
     assert "supported=1.0000" in full_out
+    assert "MRR@1=1.0000" in full_out
+    assert "FullRecall@1=1.0000" in full_out
+    assert "AllSrcCit=1.0000" in full_out
     assert out_json.is_file()
     assert out_md.is_file()
+
+    # Slice filter restricts queries and prints active filters
+    filt_code = cli.main(
+        [
+            "eval",
+            "--dataset",
+            str(dataset_path),
+            "--manifest",
+            str(manifest_path),
+            "--db",
+            str(db_path),
+            "--k",
+            "1",
+            "--slice",
+            "table",
+            "--retrieval-only",
+        ]
+    )
+    filt_out = capsys.readouterr().out
+    assert filt_code == 0
+    assert "queries=1" in filt_out
+    assert "filters: slice=table" in filt_out
+
+    # Empty filter match exits 2
+    empty_code = cli.main(
+        [
+            "eval",
+            "--dataset",
+            str(dataset_path),
+            "--manifest",
+            str(manifest_path),
+            "--db",
+            str(db_path),
+            "--split",
+            "dev",
+            "--retrieval-only",
+        ]
+    )
+    empty_err = capsys.readouterr().err
+    assert empty_code == 2
+    assert "no queries matched" in empty_err
 
     # Manifest SHA mismatch exits 2 before retrieval
     (papers_dir / "paper-a.pdf").write_bytes(b"%PDF-1.4\nModified")
@@ -584,3 +630,93 @@ def test_cli_serve_invokes_uvicorn_with_server_config(tmp_path, monkeypatch):
     assert recorded["host"] == "0.0.0.0"
     assert recorded["port"] == 8123
     assert recorded["app"] is not None
+
+
+def test_cli_gdrive_status_disconnect_and_ingest(tmp_path, db_path, monkeypatch, capsys):
+    import time
+    from urllib.parse import parse_qs, urlparse
+
+    import httpx
+
+    from rag.config import GoogleDriveConfig
+    from rag.gdrive import FOLDER_MIME_TYPE, GoogleDriveClient, GoogleOAuthClient, OAuthToken
+
+    token_path = tmp_path / "gdrive_token.json"
+    cfg = GoogleDriveConfig(
+        client_id="cli-client-id",
+        client_secret="cli-super-secret",
+        token_path=token_path,
+    )
+    folder_id = "folder_cli_123456"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.startswith(f"https://www.googleapis.com/drive/v3/files/{folder_id}?"):
+            return httpx.Response(
+                200,
+                json={"id": folder_id, "name": "CLIFolder", "mimeType": FOLDER_MIME_TYPE, "trashed": False},
+            )
+        if url.startswith("https://www.googleapis.com/drive/v3/files?"):
+            q = parse_qs(urlparse(url).query).get("q", [""])[0]
+            if f"'{folder_id}' in parents" in q:
+                return httpx.Response(
+                    200,
+                    json={
+                        "files": [
+                            {"id": "cli_md_111111", "name": "hello.md", "mimeType": "text/markdown", "size": "24"},
+                        ]
+                    },
+                )
+        if "/files/cli_md_111111?" in url:
+            return httpx.Response(200, content=b"# Hello\n\nCLI Drive body.")
+        if url.startswith("https://oauth2.googleapis.com/revoke"):
+            return httpx.Response(200)
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    oauth_factory = lambda: GoogleOAuthClient(cfg, transport=transport)  # noqa: E731
+    oauth_seed = oauth_factory()
+    oauth_seed.token_store.save(
+        OAuthToken(
+            access_token="tok-cli",
+            refresh_token="ref-cli",
+            expires_at=time.time() + 3600,
+            account_email="cli-user@example.com",
+        )
+    )
+    oauth_seed.close()
+
+    store = FakeChunkStore()
+    monkeypatch.setattr(cli, "_build_chunk_store", lambda _args: store)
+    monkeypatch.setattr(cli, "_build_gdrive_oauth", oauth_factory)
+    monkeypatch.setattr(
+        cli,
+        "_build_gdrive_client",
+        lambda oauth: GoogleDriveClient(oauth, transport=transport, retry_base_delay=0.0),
+    )
+
+    assert cli.main(["gdrive", "status"]) == 0
+    status_out = capsys.readouterr().out
+    assert "connected: True" in status_out
+    assert "cli-user@example.com" in status_out
+    assert "cli-super-secret" not in status_out
+
+    assert cli.main(["gdrive", "ingest", folder_id, "--db", str(db_path), "--no-embed"]) == 0
+    ingest_out = capsys.readouterr().out
+    assert f"gdrive://{folder_id}" in ingest_out
+    assert "new: 1" in ingest_out
+
+    assert cli.main(["show", "hello.md", "--db", str(db_path), "--root", f"gdrive://{folder_id}"]) == 0
+    show_out = capsys.readouterr().out
+    assert "CLI Drive body." in show_out
+
+    assert cli.main(["gdrive", "disconnect"]) == 0
+    disc_out = capsys.readouterr().out
+    assert "Disconnected Google Drive." in disc_out
+    assert not token_path.exists()
+
+    # Unauthenticated ingest exits 2.
+    unauth_code = cli.main(["gdrive", "ingest", folder_id, "--db", str(db_path), "--no-embed"])
+    unauth_err = capsys.readouterr().err
+    assert unauth_code == 2
+    assert "not connected" in unauth_err

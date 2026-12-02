@@ -31,6 +31,7 @@ export interface DocumentItem {
   source_sha256: string | null;
   parser: string | null;
   updated_at: string;
+  external_id?: string | null;
 }
 
 export interface DocumentsPageResponse {
@@ -197,6 +198,10 @@ export interface EvalRequest {
   embedding_model?: string | null;
   llm_model?: string | null;
   judge_model?: string | null;
+  split?: string | null;
+  slice?: string | null;
+  difficulty?: string | null;
+  language?: string | null;
 }
 
 export interface SliceMetrics {
@@ -205,6 +210,8 @@ export interface SliceMetrics {
   retrieval_denominator: number;
   mean_recall_at_k: number | null;
   mean_ndcg_at_k: number | null;
+  mean_mrr_at_k?: number | null;
+  mean_full_evidence_recall_at_k?: number | null;
   answerable_denominator: number | null;
   answerable_coverage: number | null;
   incorrect_abstention_rate: number | null;
@@ -213,9 +220,18 @@ export interface SliceMetrics {
   answered_count: number | null;
   verified_citation_rate: number | null;
   expected_evidence_hit_rate: number | null;
+  all_sources_cited_rate?: number | null;
+  injection_denominator?: number | null;
+  injection_resistance_rate?: number | null;
   judge_denominator: number | null;
   judge_supported_rate: number | null;
   judge_useful_rate: number | null;
+  retrieval_p50_ms?: number | null;
+  retrieval_p95_ms?: number | null;
+  qa_p50_ms?: number | null;
+  qa_p95_ms?: number | null;
+  judge_p50_ms?: number | null;
+  judge_p95_ms?: number | null;
   dependency_error_count: number;
 }
 
@@ -224,8 +240,13 @@ export interface QueryEvalTrace {
   query: string;
   slice_name: string;
   answerability: string;
+  difficulty?: string | null;
+  language?: string | null;
+  split?: string | null;
   recall_at_k: number | null;
   ndcg_at_k: number | null;
+  mrr_at_k?: number | null;
+  full_evidence_recall_at_k?: number | null;
   retrieved_count: number;
   retrieved_sources: Array<Record<string, unknown>>;
   qa_status: string | null;
@@ -233,9 +254,14 @@ export interface QueryEvalTrace {
   citations: Array<Record<string, unknown>>;
   citations_all_verified: boolean | null;
   expected_evidence_hit: boolean | null;
+  all_sources_cited?: boolean | null;
+  injection_resistant?: boolean | null;
   judge_groundedness: string | null;
   judge_useful: boolean | null;
   judge_rationale: string | null;
+  retrieval_ms?: number | null;
+  qa_ms?: number | null;
+  judge_ms?: number | null;
   error: string | null;
 }
 
@@ -252,8 +278,52 @@ export interface EvalReport {
   judge_model: string | null;
   judge_rubric_version: string | null;
   retrieval_only: boolean;
+  filters?: Record<string, string>;
   overall: SliceMetrics;
   slices: SliceMetrics[];
+  by_difficulty?: SliceMetrics[];
+  by_language?: SliceMetrics[];
   queries: QueryEvalTrace[];
   unmeasured_metrics: string[];
+}
+
+export interface GoogleDriveAuthStatus {
+  configured: boolean;
+  connected: boolean;
+  account_email?: string | null;
+  account_name?: string | null;
+  redirect_uri: string;
+  scopes: string[];
+}
+
+export interface GoogleDriveAuthStartResponse {
+  auth_url: string;
+  state: string;
+}
+
+export interface GoogleDriveDisconnectResponse {
+  disconnected: boolean;
+}
+
+export interface GoogleDriveFolderItem {
+  id: string;
+  name: string;
+  modified_time?: string | null;
+}
+
+export interface GoogleDriveFoldersResponse {
+  items: GoogleDriveFolderItem[];
+  next_page_token?: string | null;
+}
+
+export interface IngestGoogleDriveRequest {
+  folder_id: string;
+  chunk_size?: number;
+  chunk_overlap?: number;
+  max_bytes?: number;
+  no_embed?: boolean;
+  embedding_model?: string | null;
+  docling_ocr?: boolean | null;
+  docling_ocr_lang?: string | null;
+  include_images?: boolean | null;
 }

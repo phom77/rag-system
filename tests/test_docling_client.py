@@ -5,7 +5,6 @@ import pytest
 
 from rag.config import DoclingConfig
 from rag.docling_client import (
-    PASSWORD_PROTECTED_PDF_DETAIL,
     DoclingConversionError,
     DoclingServeClient,
     DoclingServiceUnavailableError,

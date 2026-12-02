@@ -20,7 +20,7 @@ def test_nfc_and_nfd_vietnamese_share_a_revision():
 
 
 def test_line_endings_do_not_change_the_revision():
-    lf = "# Title\nline one\nline two\n".encode()
+    lf = b"# Title\nline one\nline two\n"
     crlf = lf.replace(b"\n", b"\r\n")
     assert revision_id(normalize_bytes(lf)) == revision_id(normalize_bytes(crlf))
 

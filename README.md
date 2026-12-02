@@ -121,22 +121,45 @@ npm install
 npm run dev
 ```
 
-Available workspaces in the Web UI: `/chat` (Grounded Q&A + Citation Inspector), `/knowledge` (upload, directory ingest, document inventory), `/chunks` (dedicated Chunks Explorer), `/search` (Semantic Search), and `/eval` (Benchmark Evaluation).
+Available workspaces in the Web UI: `/chat` (Grounded Q&A + Citation Inspector), `/knowledge` (upload, directory ingest, Google Drive folder ingest, document inventory), `/chunks` (dedicated Chunks Explorer), `/search` (Semantic Search), and `/eval` (Benchmark Evaluation).
+
+#### Google Drive Folder Ingestion (OAuth 2.0)
+
+1. In Google Cloud Console, enable the **Google Drive API** and create an **OAuth 2.0 Client ID** (Web application) with authorized redirect URI `http://localhost:3000/api/v1/connectors/gdrive/auth/callback` (and `http://127.0.0.1:8765/callback` if using CLI browser auth).
+2. Set `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` in `.env` (token state is stored locally in `data/gdrive_oauth_token.json` with `0600` permissions).
+3. Connect and ingest either via the Web UI (`/knowledge` -> **Ingest Google Drive Folder**) or via CLI:
+
+```bash
+# Authorize Google Drive (or pass --no-browser for headless copy/paste)
+.venv/bin/rag gdrive auth
+.venv/bin/rag gdrive status
+
+# Recursively ingest a Drive folder (ID or URL) including subfolders & Google Docs/Sheets/Slides exports
+.venv/bin/rag gdrive ingest "https://drive.google.com/drive/folders/<FOLDER_ID>" --db data/rag.sqlite3
+
+# Search or ask against the Drive corpus
+.venv/bin/rag search "design spec" --db data/rag.sqlite3 --root "gdrive://<FOLDER_ID>"
+
+# Revoke and delete local OAuth token
+.venv/bin/rag gdrive disconnect
+```
 
 ### Tests
 
-Run the frontend Vitest + MSW test suite, TypeScript check, and production Next.js build:
+Run the frontend ESLint check, TypeScript check, Vitest + MSW test suite, and production Next.js build:
 
 ```bash
 cd frontend
-npm test
+npm run lint
 npm run typecheck
+npm test
 npm run build
 ```
 
-Run the Python unit test suite (uses in-memory fakes for OpenSearch and mocked HTTP transports for embedding/LLM calls):
+Run Python linting and the unit test suite (uses in-memory fakes for OpenSearch and mocked HTTP transports for embedding/LLM calls):
 
 ```bash
+.venv/bin/ruff check src tests
 .venv/bin/pytest -v
 ```
 
@@ -146,11 +169,12 @@ Run the full suite including live Docker OpenSearch integration tests (requires 
 RAG_RUN_OPENSEARCH_IT=1 .venv/bin/pytest -v
 ```
 
-## Start discovery
+## Architecture & Specs
 
-1. Use the [discovery prompt](prompts/discover-product.md) to identify use cases, corpora you have permission to use, and expected behavior when evidence is missing.
-2. Record findings in the [PRD](docs/product/prd.md), [user journeys](docs/product/user-journeys.md), [acceptance criteria](docs/product/acceptance-criteria.md), and [quality attributes](docs/product/quality-attributes.md).
-3. Use the [engineering overview](docs/engineering/overview.md) to present open decisions. Follow the [OpenSpec workflow](docs/engineering/openspec-workflow.md) for approved changes.
+- [Published capability specs](openspec/specs/)
+- [Engineering overview & decisions](docs/engineering/overview.md)
+- [Security threat model](docs/security/threat-model.md)
+- [OpenSpec workflow](docs/engineering/openspec-workflow.md)
 
 ## Reusable prompts
 

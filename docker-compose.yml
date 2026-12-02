@@ -40,7 +40,8 @@ services:
     restart: unless-stopped
 
   docling-serve:
-    image: ghcr.io/docling-project/docling-serve-cpu:latest
+    # Pinned to the verified digest used for the papers-7-hard-v1 benchmark baseline
+    image: ghcr.io/docling-project/docling-serve-cpu@sha256:7a480a1604fa3b42efeddc7db9527690d9f9bc903226136013e2bfe6b1a4dfb0
     container_name: ${COMPOSE_PROJECT_NAME:-rag}-docling-serve
     environment:
       - DOCLING_SERVE_ENABLE_UI=${DOCLING_SERVE_ENABLE_UI:-false}
@@ -77,6 +78,7 @@ services:
       RAG_API_HOST: 0.0.0.0
       RAG_API_PORT: 8000
       RAG_UPLOAD_DIR: /app/data/uploads
+      GOOGLE_OAUTH_TOKEN_PATH: ${GOOGLE_OAUTH_TOKEN_PATH:-/app/data/gdrive_oauth_token.json}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:

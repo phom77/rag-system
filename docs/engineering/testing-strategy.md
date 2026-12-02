@@ -1,6 +1,6 @@
 # Testing strategy
 
-Stack, test runner, and target environments — UNDECIDED.
+Active verification stack: Python `pytest` (with in-memory OpenSearch fakes and `httpx.MockTransport` mocks, plus optional live Docker OpenSearch integration via `RAG_RUN_OPENSEARCH_IT=1`), `ruff` linting, frontend `vitest` + MSW + React Testing Library, `tsc --noEmit`, `eslint .`, `next build`, and GitHub Actions CI (`.github/workflows/ci.yml`).
 
 | If the change affects | Evidence needed |
 | --- | --- |

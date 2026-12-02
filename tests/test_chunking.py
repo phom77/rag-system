@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import pytest
 
+from conftest import SAMPLE_CORPUS
 from rag import ids
 from rag.chunking import ChunkConfig, split_extracted_document, split_markdown
 from rag.normalize import normalize_bytes
-
-from conftest import SAMPLE_CORPUS
 
 SAMPLE = SAMPLE_CORPUS / "huong-dan-van-hanh.md"
 

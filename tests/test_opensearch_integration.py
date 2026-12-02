@@ -7,6 +7,7 @@ import uuid
 
 import pytest
 
+from conftest import SAMPLE_CORPUS, FakeEmbedder
 from rag import storage
 from rag.chunking import ChunkConfig
 from rag.config import OpenSearchConfig, load_env
@@ -14,8 +15,6 @@ from rag.embeddings import embedding_field_name
 from rag.ingest import ingest_directory
 from rag.opensearch_store import OpenSearchChunkStore, OpenSearchStoreError, create_client
 from rag.retrieval import retrieve_chunks
-
-from conftest import SAMPLE_CORPUS, FakeEmbedder
 
 pytestmark = pytest.mark.skipif(
     os.getenv("RAG_RUN_OPENSEARCH_IT") != "1",
