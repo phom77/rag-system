@@ -299,3 +299,203 @@ def test_search_ask_and_eval_endpoints(tmp_path):
         },
     )
     assert bad_filt.status_code == 400
+
+
+def test_gdrive_oauth_folders_and_ingest_endpoints(tmp_path):
+    from urllib.parse import parse_qs, urlparse
+
+    import httpx
+
+    from rag.config import GoogleDriveConfig
+    from rag.gdrive import FOLDER_MIME_TYPE, GOOGLE_DRIVE_SCOPE, GoogleDriveClient, GoogleOAuthClient
+
+    db_path = tmp_path / "db" / "rag.sqlite3"
+    upload_dir = tmp_path / "uploads"
+    token_path = tmp_path / "gdrive_oauth_token.json"
+    folder_id = "folder_api_123456"
+    drive_fail_mode = {"folders_503": False}
+
+    gdrive_cfg = GoogleDriveConfig(
+        client_id="api-client-id",
+        client_secret="api-super-secret-xyz",
+        redirect_uri="http://localhost:3000/api/v1/connectors/gdrive/auth/callback",
+        frontend_redirect_url="http://localhost:3000/knowledge",
+        token_path=token_path,
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.startswith("https://oauth2.googleapis.com/token"):
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "secret-access-token-1",
+                    "refresh_token": "secret-refresh-token-1",
+                    "expires_in": 3600,
+                    "scope": GOOGLE_DRIVE_SCOPE,
+                },
+            )
+        if url.startswith("https://www.googleapis.com/drive/v3/about"):
+            return httpx.Response(
+                200,
+                json={"user": {"emailAddress": "api-user@example.com", "displayName": "API User"}},
+            )
+        if url.startswith("https://oauth2.googleapis.com/revoke"):
+            return httpx.Response(200)
+        if url.startswith(f"https://www.googleapis.com/drive/v3/files/{folder_id}?"):
+            return httpx.Response(
+                200,
+                json={"id": folder_id, "name": "API Folder", "mimeType": FOLDER_MIME_TYPE, "trashed": False},
+            )
+        if url.startswith("https://www.googleapis.com/drive/v3/files?"):
+            if drive_fail_mode["folders_503"]:
+                return httpx.Response(503, json={"error": {"message": "Drive backend down"}})
+            q = parse_qs(urlparse(url).query).get("q", [""])[0]
+            if f"'{folder_id}' in parents" in q:
+                return httpx.Response(
+                    200,
+                    json={
+                        "files": [
+                            {"id": "api_doc_1111", "name": "Spec", "mimeType": "application/vnd.google-apps.document"},
+                            {"id": "api_md_2222", "name": "readme.md", "mimeType": "text/markdown", "size": "32"},
+                        ]
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "nextPageToken": "p2",
+                    "files": [{"id": folder_id, "name": "API Folder", "modifiedTime": "2026-12-01T00:00:00Z"}],
+                },
+            )
+        if "/files/api_doc_1111/export" in url:
+            return httpx.Response(200, content=b"DOCX_BYTES")
+        if "/files/api_md_2222?" in url:
+            return httpx.Response(200, content=b"# Drive Readme\n\nCloud Drive search content.")
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    chunk_store = FakeChunkStore()
+    emb = FakeEmbedder(model="qwen3-embedding:4b-q8_0", dimension=4)
+    d_client = _FakeDoclingClient(healthy=True)
+
+    # 1. Unconfigured OAuth reports configured=False and rejects /auth/start with 400.
+    unconf_app = create_app(
+        db_path=db_path,
+        server_config=ServerConfig(upload_dir=upload_dir),
+        chunk_store_factory=lambda: chunk_store,
+        gdrive_oauth_factory=lambda: GoogleOAuthClient(
+            GoogleDriveConfig(client_id="", client_secret="", token_path=token_path),
+            transport=transport,
+        ),
+    )
+    unconf_client = TestClient(unconf_app)
+    st_unconf = unconf_client.get("/api/v1/connectors/gdrive/auth/status")
+    assert st_unconf.status_code == 200
+    assert st_unconf.json()["configured"] is False
+    assert st_unconf.json()["connected"] is False
+    assert unconf_client.post("/api/v1/connectors/gdrive/auth/start").status_code == 400
+
+    # 2. Configured OAuth lifecycle.
+    app = create_app(
+        db_path=db_path,
+        server_config=ServerConfig(upload_dir=upload_dir),
+        chunk_store_factory=lambda: chunk_store,
+        embedder_factory=lambda _model=None: emb,  # type: ignore[arg-type,return-value]
+        docling_client_factory=lambda _cfg: d_client,  # type: ignore[return-value]
+        gdrive_oauth_factory=lambda: GoogleOAuthClient(gdrive_cfg, transport=transport),
+        gdrive_client_factory=lambda oauth: GoogleDriveClient(
+            oauth, transport=transport, max_retries=0, retry_base_delay=0.0
+        ),
+    )
+    client = TestClient(app)
+
+    # Disconnected folders & ingest return 401.
+    assert client.get("/api/v1/connectors/gdrive/folders").status_code == 401
+    assert client.post("/api/v1/ingest/gdrive", json={"folder_id": folder_id}).status_code == 401
+
+    # Start OAuth.
+    start_resp = client.post("/api/v1/connectors/gdrive/auth/start")
+    assert start_resp.status_code == 200
+    start_data = start_resp.json()
+    assert "accounts.google.com/o/oauth2/v2/auth" in start_data["auth_url"]
+    state = start_data["state"]
+
+    # Invalid state -> 400.
+    assert client.get("/api/v1/connectors/gdrive/auth/callback?code=abc&state=bad").status_code == 400
+
+    # Denied error param -> 302 redirect with error query.
+    denied = client.get(
+        "/api/v1/connectors/gdrive/auth/callback?error=access_denied",
+        follow_redirects=False,
+    )
+    assert denied.status_code == 302
+    assert denied.headers["location"] == "http://localhost:3000/knowledge?gdrive_auth=error&reason=access_denied"
+
+    # Valid callback -> 302 connected redirect.
+    cb = client.get(
+        f"/api/v1/connectors/gdrive/auth/callback?code=auth-ok&state={state}",
+        follow_redirects=False,
+    )
+    assert cb.status_code == 302
+    assert cb.headers["location"] == "http://localhost:3000/knowledge?gdrive_auth=connected"
+
+    # Status shows connected account without leaking secrets.
+    status_resp = client.get("/api/v1/connectors/gdrive/auth/status")
+    assert status_resp.status_code == 200
+    status_json = status_resp.json()
+    assert status_json["configured"] is True
+    assert status_json["connected"] is True
+    assert status_json["account_email"] == "api-user@example.com"
+    raw_status = json.dumps(status_json)
+    assert "api-super-secret-xyz" not in raw_status
+    assert "secret-access-token-1" not in raw_status
+    assert "secret-refresh-token-1" not in raw_status
+
+    # List folders (200 & 503).
+    folders_resp = client.get("/api/v1/connectors/gdrive/folders")
+    assert folders_resp.status_code == 200
+    assert folders_resp.json()["items"][0]["id"] == folder_id
+    assert folders_resp.json()["next_page_token"] == "p2"
+
+    drive_fail_mode["folders_503"] = True
+    assert client.get("/api/v1/connectors/gdrive/folders").status_code == 503
+    drive_fail_mode["folders_503"] = False
+
+    # Invalid folder_id -> 400.
+    assert client.post("/api/v1/ingest/gdrive", json={"folder_id": "bad"}).status_code == 400
+
+    # Valid Drive ingest -> 200 + corpora + documents + search + delete.
+    ingest_resp = client.post("/api/v1/ingest/gdrive", json={"folder_id": folder_id})
+    assert ingest_resp.status_code == 200
+    ingest_data = ingest_resp.json()
+    assert ingest_data["root"] == f"gdrive://{folder_id}"
+    assert ingest_data["counts"]["new"] == 2
+    assert ingest_data["total_passages"] == 2
+
+    corpora = client.get("/api/v1/corpora").json()
+    assert len(corpora) == 1
+    assert corpora[0]["root_path"] == f"gdrive://{folder_id}"
+    corpus_id = corpora[0]["corpus_id"]
+
+    docs = client.get(f"/api/v1/documents?corpus_id={corpus_id}").json()
+    assert docs["total"] == 2
+    assert {item["external_id"] for item in docs["items"]} == {"api_doc_1111", "api_md_2222"}
+
+    search = client.post("/api/v1/search", json={"corpus_id": corpus_id, "query": "Cloud Drive search", "k": 2})
+    assert search.status_code == 200
+    assert search.json()["root_path"] == f"gdrive://{folder_id}"
+    assert len(search.json()["hits"]) >= 1
+
+    # Deleting a Drive corpus document does not touch local disk and marks it removed cleanly.
+    target_doc_id = docs["items"][0]["doc_id"]
+    del_resp = client.delete(f"/api/v1/documents/{target_doc_id}")
+    assert del_resp.status_code == 200
+    assert del_resp.json()["status"] == "removed"
+
+    # Disconnect removes token and returns 401 on subsequent Drive calls.
+    disc = client.post("/api/v1/connectors/gdrive/auth/disconnect")
+    assert disc.status_code == 200
+    assert disc.json()["disconnected"] is True
+    assert client.get("/api/v1/connectors/gdrive/auth/status").json()["connected"] is False
+    assert client.get("/api/v1/connectors/gdrive/folders").status_code == 401
